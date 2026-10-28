@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
 from kblam import resolutions
@@ -206,6 +206,7 @@ class Recorded:
     result: CheckResult
     opened: list[ReviewItem]           # review items open for this result's verdicts
     unchecked: ReviewItem | None
+    closed: list[ReviewItem] = field(default_factory=list)  # items a not-raised verdict closed
 
 
 def record(cfg: Config, view: KBView, results: list[CheckResult], *, reject_as_review: bool) -> list[Recorded]:
@@ -220,6 +221,7 @@ def record(cfg: Config, view: KBView, results: list[CheckResult], *, reject_as_r
     out = []
     for result in results:
         opened = []
+        closed = []
         for verdict in result.verdicts:
             if verdict.mode == "reject" and not reject_as_review:
                 continue
@@ -228,6 +230,13 @@ def record(cfg: Config, view: KBView, results: list[CheckResult], *, reject_as_r
                 item = items[item.id]
             items[item.id] = item
             opened.append(item)
+        for rule in result.not_raised:  # the pair's shape now rules the verdict out (§6.4, M6.12)
+            previous = items.get(review_item(rule.verdict).id)
+            if previous is None or not previous.open or previous.kind != "review":
+                continue
+            previous.close(f"not raised any more: {rule.why}")
+            rule.closed_id = previous.id
+            closed.append(previous)
         unchecked = None
         if result.unavailable:
             unchecked = unchecked_item(result)
@@ -241,7 +250,7 @@ def record(cfg: Config, view: KBView, results: list[CheckResult], *, reject_as_r
                     item.close("checked")
             if result.jev_enabled:
                 cache.mark_checked(result.finding_id, result.fingerprint)
-        out.append(Recorded(result, opened, unchecked))
+        out.append(Recorded(result, opened, unchecked, closed))
     reconcile(list(items.values()), current_fingerprints(view))
     save_items(cfg, list(items.values()))
     return out

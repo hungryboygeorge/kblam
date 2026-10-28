@@ -33,6 +33,7 @@ from kblam.jev import (
     cache_key,
     jev_settings,
 )
+from kblam.rules import reported_label
 from kblam.view import KBView
 
 CHECK_LOG_NAME = "checks.jsonl"
@@ -478,11 +479,33 @@ class Verdict:
             parts.append(f"noul {self.noul:.2f}")
         return ", ".join(parts)
 
-    def describe(self) -> str:
-        """`<verdict> <new> vs <existing> (scores): message`, without the mode."""
+    def shown(self) -> str:
+        """`<verdict> <new> vs <existing> (scores)`: the head of describe(), without the message."""
         who = self.new_id + (f" vs {self.existing_id}" if self.existing_id else "")
         scores = self.scores()
-        return f"{self.verdict} {who}" + (f" ({scores})" if scores else "") + f": {self.message}"
+        return f"{self.verdict} {who}" + (f" ({scores})" if scores else "")
+
+    def describe(self) -> str:
+        """`<verdict> <new> vs <existing> (scores): message`, without the mode."""
+        return f"{self.shown()}: {self.message}"
+
+
+@dataclass
+class NotRaised:
+    """A restates_and_extends verdict on a pair the rule below rules out, so it is not raised: the two
+    findings are linked through depends_on, or the existing one is reported and the new one is not.
+    `reason` is `depends_on` or `reported`; `closed_id` is set by review.record when it closes the
+    review item an earlier check raised for this verdict."""
+
+    verdict: Verdict
+    reason: str
+    why: str
+    closed_id: str | None = None
+
+    def describe(self) -> str:
+        closed = f" It closed {self.closed_id}, which an earlier check raised." if self.closed_id else ""
+        return (f"{self.verdict.shown()}, because {self.why}.{closed} The contradiction and same-fact "
+                f"checks still ran; nothing to do.")
 
 
 def _format_value(value: float, unit: str) -> str:
@@ -520,6 +543,7 @@ class CheckResult:
     different_scope: list[str] = field(default_factory=list)
     verdicts: list[Verdict] = field(default_factory=list)     # fired and not resolved as distinct
     suppressed: list[Verdict] = field(default_factory=list)   # fired, but a resolution covers it (§6.4)
+    not_raised: list[NotRaised] = field(default_factory=list)  # restates on a linked or reported pair
     unavailable: list[str] = field(default_factory=list)      # questions Jev could not answer, with the reason
     mismatch: str | None = None                               # re-calibration warning (§6.4)
     jev_enabled: bool = True
@@ -762,10 +786,35 @@ class Checker:
         existing = (verdict.existing_id, verdict.existing_state)
         return resolutions.key(resolutions.DISTINCT, [new, existing]) in resolved
 
-    def _decide(self, result: CheckResult, new: Side, pairs: list[tuple[Finding, list[QuantityConflict]]],
+    def _not_raised(self, verdict: Verdict, findings: dict[str, Finding],
+                    new_finding: Finding) -> NotRaised | None:
+        """§6.4 (M6.12): a restates_and_extends verdict on a pair is not raised when the findings are
+        linked through depends_on (either way), or when the existing finding is reported and the new one
+        is not: no finding may build on a reported one, so its detail cannot move there. Asked after the
+        low-confidence fallback, so an answer never becomes a low_confidence item through this rule."""
+        if verdict.verdict != RESTATES or verdict.existing_id is None:
+            return None
+        existing = findings[verdict.existing_id]
+        if verdict.existing_id in _depends(new_finding):
+            return NotRaised(verdict, "depends_on",
+                             f"{verdict.new_id} lists {verdict.existing_id} in depends_on, so it is meant to "
+                             f"build on {verdict.existing_id}")
+        if verdict.new_id in _depends(existing):
+            return NotRaised(verdict, "depends_on",
+                             f"{verdict.existing_id} lists {verdict.new_id} in depends_on, so it is meant to "
+                             f"build on {verdict.new_id}")
+        reported = reported_label(self.cfg)
+        if reported and _meta(existing).get("label") == reported and _meta(new_finding).get("label") != reported:
+            return NotRaised(verdict, "reported",
+                             f"{verdict.existing_id} is {reported}: no finding may build on it, so the detail "
+                             f"cannot move into it")
+        return None
+
+    def _decide(self, result: CheckResult, new: Side, new_finding: Finding,
+                pairs: list[tuple[Finding, list[QuantityConflict]]],
                 ask_revision: bool, resolved: dict) -> None:
-        """Fill result.verdicts / suppressed / unavailable / mismatch from the answers held. `resolved` is
-        the committed resolutions, by resolutions.key."""
+        """Fill result.verdicts / suppressed / not_raised / unavailable / mismatch from the answers held.
+        `resolved` is the committed resolutions, by resolutions.key."""
         served: set[str] = set()
         asked: set[str] = set()    # the questions whose answers this check used
         jev_fired: list[Verdict] = []
@@ -802,8 +851,15 @@ class Checker:
 
         demoted, result.mismatch = self._mismatch(served, asked)
         jev_fired = [replace(v, mode="review") if _question(v.verdict) in demoted else v for v in jev_fired]
+        findings = {existing_finding.file_id: existing_finding for existing_finding, _c in pairs}
         for verdict in fired + jev_fired:
-            (result.suppressed if self._resolved(verdict, resolved) else result.verdicts).append(verdict)
+            rule = self._not_raised(verdict, findings, new_finding)
+            if rule is not None:  # a resolved and filtered verdict is printed once, as not raised
+                result.not_raised.append(rule)
+            elif self._resolved(verdict, resolved):
+                result.suppressed.append(verdict)
+            else:
+                result.verdicts.append(verdict)
 
     def check(self, view: KBView, finding: Finding, command: str) -> CheckResult:
         """Candidates, quantity comparison, Jev questions and the §6.4 decision for `finding` against
@@ -833,7 +889,7 @@ class Checker:
             if conflicts:
                 result.candidates.append(other.file_id)
                 pairs.append((other, conflicts))
-        self._decide(result, new, pairs, self.policy.asks_revision, resolved)
+        self._decide(result, new, finding, pairs, self.policy.asks_revision, resolved)
         self._log(result, selection)
         return result
 
@@ -879,8 +935,8 @@ class Checker:
             result = CheckResult(finding_id, new.fingerprint, "audit",
                                  similarity=self.similarity_label(),
                                  candidates=[e.file_id for e in by_new.get(finding_id, [])])
-            self._decide(result, new, [(e, []) for e in by_new.get(finding_id, [])], finding_id in revision_ids,
-                         resolved)
+            self._decide(result, new, finding, [(e, []) for e in by_new.get(finding_id, [])],
+                         finding_id in revision_ids, resolved)
             self._log(result, None)
             results.append(result)
         return results
@@ -895,6 +951,8 @@ class Checker:
                           "existing_fp": v.existing_fp, "p": v.p, "confidence": v.confidence, "noul": v.noul}
                          for v in result.verdicts],
             "suppressed": [{"verdict": v.verdict, "existing_id": v.existing_id} for v in result.suppressed],
+            "not_raised": [{"verdict": r.verdict.verdict, "existing_id": r.verdict.existing_id, "reason": r.reason}
+                           for r in result.not_raised],
             "unavailable": len(result.unavailable), "mismatch": result.mismatch is not None,
         }
         if selection is not None:

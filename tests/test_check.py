@@ -274,6 +274,228 @@ def test_model_or_prompt_mismatch_turns_rejects_into_review(jkb, capsys, change)
     assert (item.verdict, item.status) == ("same_fact", "open")
 
 
+# --- §6.4 restates on a linked or reported pair is not raised (M6.12 F2) ---------------------------
+
+# The same two claims, for the reported-label cases: the existing finding is reported and quotes the
+# retired document, the new one states the same thing as an ordinary finding.
+REPORTED_CLAIM = "Motor speed stops drifting once a minute and a half of warm-up has passed."
+N2 = "Motor output holds steady after 90 seconds of warm-up."
+
+HISTORY_TEXT = "# retired topic\n\n" + REPORTED_CLAIM + "\n"
+REPORTED_BODY = f"<!-- verbatim: history/topic-findings.md:3 -->\n> {REPORTED_CLAIM}"
+REPORTED_LABELS_TOML = KBLAM_TOML.replace('"unknown"]', '"unknown", "reported"]')
+
+
+def configure_reported(kb, *, enabled: bool = True) -> None:
+    """The jkb configuration with the reported label among [kb] labels, and a retired document."""
+    toml = REPORTED_LABELS_TOML
+    if not enabled:
+        toml = toml.replace("[kb]\n", '[kb]\nreported_label = ""\n')
+    kb.write("kblam.toml", toml + NO_EMBEDDINGS + JEV_TOML + THRESHOLDS + PROMPT_TOML)
+    kb.write("history/topic-findings.md", HISTORY_TEXT)
+
+
+def stage_reported(kb, finding_id: str, claim: str):
+    return stage(kb, finding_id, "retired", claim, label="reported",
+                 evidence="[history/topic-findings.md]", body=REPORTED_BODY)
+
+
+NOT_RAISED_RESTATES = "restates_and_extends F-0002 vs F-0001 (p 0.60, confidence 0.70)"
+
+CHECK_LOG = ".kblam/checks.jsonl"
+
+
+def last_check_log(kb) -> dict:
+    lines = (kb.root / CHECK_LOG).read_text(encoding="utf-8").splitlines()
+    return json.loads(lines[-1])
+
+
+def test_restates_is_not_raised_when_the_new_finding_depends_on_the_existing_one(jkb, capsys):
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N)] = ("restates_and_extends", 0.60, 0.70)
+    staged = stage(jkb, "F-0002", "drift", N, extra="depends_on: {F-0001: null}\n")
+    assert run(jkb, "put", str(staged)) == 0
+    out = capsys.readouterr().out
+    assert (f"kblam put: not raised: {NOT_RAISED_RESTATES}, because F-0002 lists F-0001 in depends_on, so it "
+            f"is meant to build on F-0001. The contradiction and same-fact checks still ran; nothing to do."
+            ) in out
+    assert "kblam put: review" not in out
+    assert open_ids(jkb) == []
+    assert run(jkb, "validate") == 0
+    log = last_check_log(jkb)
+    assert log["not_raised"] == [{"verdict": "restates_and_extends", "existing_id": "F-0001",
+                                  "reason": "depends_on"}]
+    assert log["suppressed"] == [] and log["verdicts"] == []
+
+
+def test_restates_is_not_raised_when_the_existing_finding_depends_on_the_new_one(jkb, capsys):
+    jkb.add("F-0001", "motor", E1, extra="depends_on: {F-0002: null}\n")
+    jkb.add("F-0002", "drift", N)
+    jkb.fake.relations[(E1, N)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(jkb, "check", "F-0002") == 0
+    out = capsys.readouterr().out
+    assert (f"  not raised: {NOT_RAISED_RESTATES}, because F-0001 lists F-0002 in depends_on, so it is meant "
+            f"to build on F-0002. The contradiction and same-fact checks still ran; nothing to do.") in out
+    assert open_ids(jkb) == []
+
+
+@pytest.mark.parametrize("winner, p, confidence", [
+    ("same_fact", 0.93, 0.91),
+    ("cannot_both_be_true", 0.60, 0.50)])
+def test_a_link_does_not_filter_the_other_reject_verdicts(jkb, winner, p, confidence):
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N)] = (winner, p, confidence)
+    staged = stage(jkb, "F-0002", "drift", N, extra="depends_on: {F-0001: null}\n")
+    result = do_put(jkb, staged)
+    assert kinds(result) == [(winner, "reject")] and result.check.not_raised == []
+    assert [i.verdict for i in rejected(jkb)] == [winner]
+
+
+def test_a_link_does_not_filter_a_quantity_conflict(jkb, capsys):
+    jkb.add("F-0001", "motor", E1, extra=quantity("ratio", 1.0))
+    staged = stage(jkb, "F-0002", "drift", N,
+                   extra="depends_on: {F-0001: null}\n" + quantity("ratio", 1.4))
+    assert run(jkb, "put", str(staged)) == 4
+    out = capsys.readouterr().out
+    assert "quantity_conflict F-0002 vs F-0001" in out and "not raised:" not in out
+
+
+def test_mentioning_the_other_finding_in_text_is_not_a_link(jkb, capsys):
+    jkb.add("F-0001", "motor", E1)
+    claim = N + " This refines what F-0001 records."
+    jkb.fake.relations[(E1, claim)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", claim))) == 0
+    out = capsys.readouterr().out
+    assert "kblam put: review R-" in out and "restates_and_extends F-0002 vs F-0001" in out
+    assert "not raised:" not in out
+
+
+def test_restates_against_a_reported_finding_is_not_raised(jkb, capsys):
+    configure_reported(jkb)
+    jkb.add("F-0001", "retired", REPORTED_CLAIM, label="reported",
+            evidence="[history/topic-findings.md]", body=REPORTED_BODY)
+    jkb.fake.relations[(REPORTED_CLAIM, N2)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(jkb, "put", str(stage(jkb, "F-0002", "steady", N2, label="inferred"))) == 0
+    out = capsys.readouterr().out
+    assert (f"kblam put: not raised: {NOT_RAISED_RESTATES}, because F-0001 is reported: no finding may build "
+            f"on it, so the detail cannot move into it. The contradiction and same-fact checks still ran; "
+            f"nothing to do.") in out
+    assert open_ids(jkb) == []
+    assert run(jkb, "validate") == 0
+    assert last_check_log(jkb)["not_raised"] == [
+        {"verdict": "restates_and_extends", "existing_id": "F-0001", "reason": "reported"}]
+
+
+def test_a_reported_finding_still_rejects_same_fact(jkb):
+    configure_reported(jkb)
+    jkb.add("F-0001", "retired", REPORTED_CLAIM, label="reported",
+            evidence="[history/topic-findings.md]", body=REPORTED_BODY)
+    jkb.fake.relations[(REPORTED_CLAIM, N2)] = ("same_fact", 0.93, 0.91)
+    result = do_put(jkb, stage(jkb, "F-0002", "steady", N2, label="inferred"))
+    assert kinds(result) == [("same_fact", "reject")] and result.check.not_raised == []
+    assert [i.verdict for i in rejected(jkb)] == ["same_fact"]
+
+
+def test_both_findings_reported_raises_restates(jkb, capsys):
+    configure_reported(jkb)
+    jkb.add("F-0001", "retired", REPORTED_CLAIM, label="reported",
+            evidence="[history/topic-findings.md]", body=REPORTED_BODY)
+    jkb.fake.relations[(REPORTED_CLAIM, N2)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(jkb, "put", str(stage_reported(jkb, "F-0002", N2))) == 0
+    out = capsys.readouterr().out
+    assert "kblam put: review R-" in out and "restates_and_extends F-0002 vs F-0001" in out
+    assert "not raised:" not in out
+
+
+def test_a_reported_new_finding_does_not_filter_restates_against_an_ordinary_one(jkb, capsys):
+    configure_reported(jkb)
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N2)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(jkb, "put", str(stage_reported(jkb, "F-0002", N2))) == 0
+    out = capsys.readouterr().out
+    assert "kblam put: review R-" in out and "not raised:" not in out
+
+
+def test_the_reported_rule_is_off_when_the_label_is_not_configured(jkb, capsys):
+    configure_reported(jkb, enabled=False)
+    jkb.add("F-0001", "motor", E1, label="reported")  # a label like any other here
+    jkb.fake.relations[(E1, N)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", N, label="inferred"))) == 0
+    out = capsys.readouterr().out
+    assert "kblam put: review R-" in out and "not raised:" not in out
+
+
+def test_audit_does_not_filter_when_only_the_higher_id_is_reported(jkb, capsys):
+    configure_reported(jkb)
+    jkb.add("F-0001", "steady", N2, label="inferred")
+    jkb.add("F-0002", "retired", REPORTED_CLAIM, label="reported",
+            evidence="[history/topic-findings.md]", body=REPORTED_BODY)
+    jkb.fake.relations[(N2, REPORTED_CLAIM)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(jkb, "audit") == 1
+    out = capsys.readouterr().out
+    assert "review R-" in out and "restates_and_extends F-0002 vs F-0001" in out
+    assert "not raised:" not in out
+
+
+def test_adding_a_link_closes_the_item_and_the_cache_answers_the_recheck(jkb, capsys):
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", N))) == 0
+    capsys.readouterr()
+    item_id, = open_ids(jkb)
+    asked = len(jkb.fake.requests)
+
+    staged = edit_finding(jkb.cfg, "F-0002")
+    text = staged.read_text(encoding="utf-8")
+    staged.write_text(text.replace("verified: 2026-09-22\n",
+                                   "verified: 2026-09-22\ndepends_on: {F-0001: null}\n"),
+                      encoding="utf-8", newline="\n")
+    assert run(jkb, "put", str(staged)) == 0
+    out = capsys.readouterr().out
+    assert len(jkb.fake.requests) == asked  # the pair's cached answer: no new Jev request
+    assert (f"kblam put: not raised: {NOT_RAISED_RESTATES}, because F-0002 lists F-0001 in depends_on, so it "
+            f"is meant to build on F-0001. It closed {item_id}, which an earlier check raised. The "
+            f"contradiction and same-fact checks still ran; nothing to do.") in out
+    item, = load_items(jkb.cfg)
+    assert (item.id, item.status) == (item_id, "closed")
+    assert item.close_reason.startswith("not raised any more: F-0002 lists F-0001 in depends_on")
+    assert run(jkb, "items") == 0
+    assert "no open review, rejected or unchecked items" in capsys.readouterr().out
+    assert run(jkb, "validate") == 0
+    assert run(jkb, "items", "--stats") == 0
+    assert ("restates_and_extends (review): rejected items 0 closed (0 distinct, 0 otherwise), review items 1 "
+            "closed (0 distinct, 1 otherwise)") in capsys.readouterr().out
+
+    staged = edit_finding(jkb.cfg, "F-0002")
+    text = "".join(line for line in staged.read_text(encoding="utf-8").splitlines(keepends=True)
+                   if not line.startswith("depends_on:"))
+    staged.write_text(text, encoding="utf-8", newline="\n")
+    assert run(jkb, "put", str(staged)) == 0
+    out = capsys.readouterr().out
+    assert len(jkb.fake.requests) == asked  # still cached: the state hashes did not change
+    assert "kblam put: review R-" in out and "not raised:" not in out
+    assert open_ids(jkb) == [item_id]
+
+
+def test_a_resolved_and_linked_pair_is_printed_once_as_not_raised(jkb, capsys):
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N)] = ("restates_and_extends", 0.60, 0.70)
+    assert do_put(jkb, stage(jkb, "F-0002", "drift", N)).review
+    item_id, = open_ids(jkb)
+    assert run(jkb, "resolve", item_id, "--distinct", "different runs") == 0
+    capsys.readouterr()
+
+    staged = edit_finding(jkb.cfg, "F-0002")
+    text = staged.read_text(encoding="utf-8")
+    staged.write_text(text.replace("verified: 2026-09-22\n",
+                                   "verified: 2026-09-22\ndepends_on: {F-0001: null}\n"),
+                      encoding="utf-8", newline="\n")
+    assert run(jkb, "put", str(staged)) == 0
+    out = capsys.readouterr().out
+    assert out.count("not raised:") == 1 and "resolved as distinct" not in out
+    assert "because F-0002 lists F-0001 in depends_on" in out
+
+
 # --- §6.4 rejected items: a put the Jev check refused ---------------------------------------------
 
 

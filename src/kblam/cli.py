@@ -260,6 +260,8 @@ def _cmd_put(cfg, args) -> int:
         return EXIT_REJECTED
     for verdict in result.check.suppressed:
         print(f"kblam put: resolved as distinct, not raised: {verdict.describe()}")
+    for rule in result.check.not_raised:
+        print(f"kblam put: not raised: {rule.describe()}")
     print(f"kblam put: {result.finding_id} -> {result.target}")
     for old in result.removed:
         print(f"kblam put: removed {old} (same ID, old slug or topic)")
@@ -453,6 +455,8 @@ def _print_checks(command: str, recorded: list[Recorded]) -> bool:
               f"candidate(s){scope}{budget}")
         for verdict in check.suppressed:
             print(f"  resolved as distinct, not raised: {verdict.describe()}")
+        for rule in check.not_raised:
+            print(f"  not raised: {rule.describe()}")
         for item in r.opened + ([r.unchecked] if r.unchecked else []):
             print(f"  {item.describe()}")
             left_open = True

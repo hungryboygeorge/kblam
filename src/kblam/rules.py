@@ -123,7 +123,7 @@ def _shown(folders: list[tuple[str, ...]]) -> str:
     return ", ".join("/".join(folder) + "/" for folder in folders)
 
 
-def _reported_label(cfg) -> str:
+def reported_label(cfg) -> str:
     """The label of reported findings (SPEC §4), or "" when reported_label is "" or not in labels: then
     no finding is reported, and K2's history exception and K11's label checks are off."""
     return cfg.reported_label if cfg.reported_label in cfg.labels else ""
@@ -294,7 +294,7 @@ def k2_references(view: KBView) -> list[Issue]:
     ids = {f.file_id for f in view.findings}
     roots, history = _folders(cfg.evidence_roots), _folders(cfg.history_dirs)
     shown_roots = _shown(roots) or "none are set in [kb] evidence_roots"
-    reported = _reported_label(cfg)
+    reported = reported_label(cfg)
     for f in _parsed(view):
         evidence = f.meta.get("evidence")
         if not _is_str_list(evidence) or not evidence:
@@ -926,7 +926,7 @@ def _in_history(view: KBView, raw: str) -> bool:
 def k11_reported(view: KBView) -> list[Issue]:
     """A reported claim quotes the retired document that states it; nothing else rests on one."""
     cfg = view.cfg
-    reported = _reported_label(cfg)
+    reported = reported_label(cfg)
     labels = {f.file_id: f.meta.get("label") for f in _parsed(view)}
     history = " or ".join(f"{d}/" for d in cfg.history_dirs if d) or "a history folder"
     issues: list[Issue] = []
