@@ -454,18 +454,26 @@ form:
 | `blob` | object ID or null | the blob that `commit`'s tree holds at the file's path |
 | `snapshot` | path or null | a project-owned copy with exactly these bytes |
 
+Bytes **match** a `sha256` when they hash to it, or when they are text (no NUL byte and valid
+UTF-8) and their LF form (each CRLF replaced by LF) or their CRLF form (each LF of the LF form
+replaced by CRLF) hashes to it. So an LF and a CRLF checkout of one text file match the same
+`sha256`, whichever of them it was taken from; a lone CR is not converted, and binary bytes match
+only exactly. Only the bytes being checked are converted, so a `sha256` taken from a file with
+mixed line endings matches neither a pure LF nor a pure CRLF copy of it. The recorded `sha256` is
+never rewritten to another form.
+
 `repo`, `commit` and `blob` are either all set (a **Git pin**) or all null. A reference with a Git
 pin or a snapshot is **pinned**; one with neither is **provisional**. One resolver evaluates every
 reference, and the first state that applies is its state:
-- `current`: the working file hashes to `sha256`;
-- `pinned`: the verified blob (read with `git -C <repo> cat-file blob <blob>`) or the snapshot
-  hashes to `sha256`;
+- `current`: the working file matches `sha256`;
+- `pinned`: the verified blob (read with `git -C <repo> cat-file blob <blob>`) matches `sha256`,
+  or the snapshot hashes to it exactly;
 - `stale`: the reference is provisional and the working file has other bytes;
 - `unavailable`: the reference is pinned but no copy with those bytes can be read, or it is
   provisional and the working file is missing.
 
-A `current` or `pinned` reference is **available**, and the bytes that hash to `sha256` are the ones
-checked. Validation reports stale and unavailable references and never rewrites them.
+A `current` or `pinned` reference is **available**, and the bytes that matched `sha256` are the
+ones checked. Validation reports stale and unavailable references and never rewrites them.
 
 **Git pins.** kblam records a Git pin only when it can verify the whole relationship:
 - The owning worktree is `git -C <dir> rev-parse --show-toplevel` run in the file's directory.
@@ -474,11 +482,12 @@ checked. Validation reports stale and unavailable references and never rewrites 
 - Object IDs are lowercase hex of the length that `git rev-parse --show-object-format` implies: 40
   for SHA-1, 64 for SHA-256.
 - `git cat-file -t <commit>` prints `commit`, `git ls-tree <commit> -- <path in repo>` maps the path
-  to `blob`, and the blob's bytes hash to `sha256`.
+  to `blob`, and the blob's bytes match `sha256`.
 
-A command pins a file automatically only when the blob at its worktree's `HEAD` has exactly the
-working file's raw bytes. A working file whose bytes differ from the blob (uncommitted changes, or
-a CRLF checkout of an LF blob) stays provisional, and a snapshot is the way to pin it. A
+A command pins a file automatically only when the blob at its worktree's `HEAD` matches the
+working file's `sha256`, so a CRLF checkout of an LF blob (`core.autocrlf=true`, or an `eol`
+attribute) is pinned to that blob. A working file that the blob does not match (uncommitted
+changes, for example) stays provisional, and a snapshot is the way to pin it. A
 **snapshot** is a project-owned file of the knowledge base's own repository, outside every other
 source repository and outside the findings root, the review root, `.kblam/` and every `history_dirs`
 entry, and never the source file itself; it is checked by content hash;
@@ -811,7 +820,7 @@ binary source. K10's accept/reject behaviour and messages are unchanged.
 kblam indexes the confirmed challenges by their source's canonical key. It then takes each excerpt
 that K10 verified as text (not a failure, not binary-exempt, not a hex byte rendering), and checks
 it against each confirmed challenge whose key matches its source's:
-- **Same bytes** (the current source hashes to the challenge's `source.sha256`). If any span of the
+- **Same bytes** (the current source matches the challenge's `source.sha256`). If any span of the
   excerpt intersects the assertion's span, it is an **error**, unless a current use covers this
   challenge, finding and excerpt: `K14 findings/<topic>/F-0012-….md:20: source-challenge-0001
   challenges this quoted assertion at resources/mx-docs/notes/full-scan-trace.md@<blob or sha256
@@ -946,7 +955,7 @@ copy time. `.kblam/review-receipts/` is kblam's state and is guarded like the re
 |---|---|
 | `kblam challenge new <source-path> --lines A-B --by NAME` | stage `source-challenge-NNNN.yaml` with the source reference (pinned when the §5.2.2 rule allows, else provisional), the captured assertion with its sha256 and occurrence, and blank `proposition`, `classification`, `basis`, `usable` and `limits`; write the allocation receipt; print the path |
 | `kblam challenge edit source-challenge-…` | stage a copy of an open challenge, with an edit-base receipt |
-| `kblam challenge pin source-challenge-… --expect D [--snapshot PATH]` | only for an open challenge with an available source: pin it to the owning worktree's `HEAD` commit, when that commit's blob at the path holds exactly the bytes of `source.sha256`, or record a snapshot whose bytes hash to it; refuse otherwise. It changes only the pin fields and appends no decision. |
+| `kblam challenge pin source-challenge-… --expect D [--snapshot PATH]` | only for an open challenge with an available source: pin it to the owning worktree's `HEAD` commit, when that commit's blob at the path matches `source.sha256` (§5.2.2), or record a snapshot whose bytes hash to it exactly; refuse otherwise. It changes only the pin fields and appends no decision. |
 | `kblam challenge show source-challenge-…` | the subject digest, the source version and its state, the assertion text, the basis, the usable remainder, the limits, the linked findings and the decisions |
 | `kblam challenge uses source-challenge-…` | every finding excerpt K14 relates to the challenge (errors, warnings and current uses), each with the finding, its excerpt ordinal (1-based among the finding's verbatim tags) and the command to run |
 | `kblam task new F-… --kind replication\|confirmation --by NAME --proponent NAME` | stage `claim-task-NNNN.yaml` bound to the finding's current fingerprint and file sha256, with blank `question`, `method`, `outcomes`, `controls`, `stop` and `expected_evidence`; write the allocation receipt |
@@ -3106,8 +3115,8 @@ sections above, it points there.
        non-null `assertion.sha256` refused.
     2. *Pins* (A1, A2): commit and blob with a dirty worktree; the object gone and no snapshot
        (unavailable: a K13 error for a confirmed challenge, "the pinned version is not
-       present"); a CRLF checkout of an LF blob (not pinned automatically, `pin` refused,
-       `pin --snapshot` accepted); a blob that the commit's tree does not hold at that path
+       present"); a CRLF checkout of an LF blob (pinned automatically to that blob, and still
+       current once checked out as LF); a blob that the commit's tree does not hold at that path
        (K13); a nested repository, a submodule, a linked worktree and a SHA-256 repository; two
        versions of one path in one validation (each checked against its own bytes, each identity
        read once).

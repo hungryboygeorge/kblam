@@ -139,12 +139,12 @@ kblam review decide source-challenge-0001 --status confirmed --by NAME --reason 
 Each `show` prints the digest for the next command's `--expect D`, or at least its first 12 hex
 digits; a command refuses with "source-challenge-0001 changed since you inspected it; show it again"
 when the record changed since. Pin only what is still provisional: a challenge on a source whose
-committed bytes are the working ones is pinned already and `pin` refuses it ("a pin is never
-replaced"), while a successful pin changes the digest, so `show` again before deciding. A dirty
-working file is pinned by committing the exact bytes it holds; a CRLF checkout is not, because the
-commit holds the LF bytes while the working bytes differ, so a project with a normalizing checkout
-(`core.autocrlf`) pins it with `--snapshot PATH`, a project-owned copy of those bytes. "only an open
-challenge can be pinned".
+committed bytes are the working ones, line endings aside, is pinned already and `pin` refuses it
+("a pin is never replaced"), while a successful pin changes the digest, so `show` again before
+deciding. A dirty working file is pinned by committing the exact bytes it holds, or with
+`--snapshot PATH`, a project-owned copy of those bytes. A CRLF checkout of an LF commit
+(`core.autocrlf`) needs neither: it differs from the commit only in line endings, so it is pinned
+to the commit. "only an open challenge can be pinned".
 
 **What a confirmation needs.** The source must be available and pinned, every `basis` entry must be
 available, and at least one must be primary support: a provenance in `[review] primary_provenance`
