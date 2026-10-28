@@ -809,9 +809,9 @@ def challenge_pin(cfg: Config, rec_id: str, expect: str, snapshot: str | None = 
             pin = gitpin.auto_pin(cfg, source_path, digest) if isinstance(source_path, str) else None
             if pin is None:
                 raise StoreError(
-                    f"the blob at {source_path} in its worktree's HEAD does not hold exactly these bytes, "
-                    f"so {rec_id}'s source stays provisional. Commit them and pin it again, or pin a copy "
-                    f"with --snapshot PATH")
+                    f"the blob at {source_path} in its worktree's HEAD does not hold these bytes, even "
+                    f"allowing for CRLF/LF line endings, so {rec_id}'s source stays provisional. Commit "
+                    f"them and pin it again, or pin a copy with --snapshot PATH")
             values = {"repo": pin.repo, "commit": pin.commit, "blob": pin.blob}
         else:
             values = {"snapshot": _written_path(snapshot)}

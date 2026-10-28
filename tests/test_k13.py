@@ -66,7 +66,7 @@ NEW_USE_FIX = (f"retire this use ({RETIRE_USE_FIX}); if the finding still quotes
                "NAME --proponent NAME)")
 PIN_CONFIRM_FIX = (
     "pin source-challenge-0001 (kblam challenge pin source-challenge-0001 --expect D, adding --snapshot PATH where its worktree's "
-    "HEAD doesn't hold the source's bytes), confirm it (kblam review decide source-challenge-0001 --status confirmed "
+    "HEAD doesn't hold the source's bytes, line endings aside), confirm it (kblam review decide source-challenge-0001 --status confirmed "
     "--by NAME --reason TEXT --expect D), then run kblam validate again")
 CONFIRM_USE_FIX = (
     "confirm source-challenge-0001 (kblam review decide source-challenge-0001 --status confirmed --by NAME --reason TEXT --expect D), "
@@ -98,8 +98,8 @@ CONFIRMATION_FIX = (
     "it). Restore it from git, or retire it (kblam review decide source-challenge-0001 --status stale --by NAME "
     "--reason TEXT --expect D) and write a new challenge (kblam challenge new "
     f"{TRACE} --lines A-B --by NAME, fill the staged record and kblam put it, which pins the source "
-    "when its worktree's HEAD holds those bytes; where it does not, pin the installed challenge with "
-    "kblam challenge pin source-challenge-NNNN --expect D --snapshot PATH)")
+    "when its worktree's HEAD holds those bytes, line endings aside; where it does not, pin the "
+    "installed challenge with kblam challenge pin source-challenge-NNNN --expect D --snapshot PATH)")
 RETIRE = ("review", "decide", "source-challenge-0001", "--status", "stale", "--by", DECIDER, "--reason",
           "the source was never pinned, so this confirmation needs a new challenge")
 
@@ -295,11 +295,12 @@ def cu(kb, status: str = "open", *, finding_id: str = FINDING, citation=None, **
 
 def excerpt(ordinal: int = 1, *, path: str = TRACE, span_range=(3, 3), tag_sha256: str = TAG,
             verified: bool = True, binary: bool = False, problem: str | None = None):
-    """One hand-built matching.ExcerptMatch, as U12's finding_matches will return it."""
+    """One hand-built matching.ExcerptMatch, as U12's finding_matches will return it: the digest forms
+    are the fixture source's one form, SHA."""
     return matching.ExcerptMatch(ordinal=ordinal, start=10, end=12, path=path, key=None, is_offset=False,
                                  range=tuple(span_range), text=WORD, source_sha256=SHA,
                                  spans=((10, 30),), problem=problem, verified=verified, binary=binary,
-                                 tag_sha256=tag_sha256)
+                                 tag_sha256=tag_sha256, source_digests=frozenset({SHA}))
 
 
 def clean(kb, kind: str, status: str, repo=None) -> dict:
@@ -1450,11 +1451,18 @@ def test_an_open_provisional_challenge_is_pinned_before_confirmation(kb, source_
     assert use_problems(kb) == [expected]
     assert bindings(k13_issues(kb)) == [("warning", expected)]
     extra = []
-    if checkout != "committed":
+    if checkout == "dirty":
+        # HEAD's blob holds other bytes: only a copy of the working bytes pins this source.
         copy = "evidence/2026-09-28-trace-copy/trace.md"
         kb.write(copy, raw)
         extra = ["--snapshot", copy]
     assert run(kb, "challenge", "pin", "source-challenge-0001", "--expect", digest_of(kb, "source-challenge-0001"), *extra) == 0
+    pinned_source = record_of(load_view(kb.cfg), "source-challenge-0001").data["source"]
+    if checkout == "crlf":
+        # The CRLF working bytes are HEAD's LF blob, line endings aside: the pin is that blob.
+        assert (pinned_source["repo"], pinned_source["commit"], pinned_source["blob"]) == \
+            (SOURCE_REPO, source_repo.head(), source_repo.blob(TRACE_PATH))
+        assert pinned_source["snapshot"] is None
     assert run(kb, "review", "decide", "source-challenge-0001", "--status", "confirmed", "--by", DECIDER,
                "--reason", "the pinned source supports the judgement", "--expect",
                digest_of(kb, "source-challenge-0001")) == 0

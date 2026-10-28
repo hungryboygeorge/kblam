@@ -1165,10 +1165,56 @@ def test_pin_sets_the_git_pin_of_a_clean_source(ready, source_repo):
 def test_pin_refuses_a_dirty_source_and_points_at_a_snapshot(ready, source_repo):
     source_repo.write(TRACE_PATH, TRACE_TEXT.replace("Row 103", "Row 103 (edited)"))
     dirty = (source_repo.root / TRACE_PATH).read_bytes()
-    install(ready, "source-challenge", sc_data(pin=False, sha=sha256_hex(dirty)))
+    install(ready, "source-challenge",
+            sc_data(pin=False, sha=sha256_hex(dirty), basis=[basis_entry(sha=sha256_hex(dirty))]))
 
     with pytest.raises(StoreError, match="pin a copy with --snapshot PATH"):
         review_write.challenge_pin(ready.cfg, "source-challenge-0002", digest_of(ready, "source-challenge-0002"))
+
+    # D49: the first step the refusal names -- commit them and pin it again -- works from this state.
+    source_repo.commit(TRACE_PATH, dirty, "commit the edited trace")
+    result = review_write.challenge_pin(ready.cfg, "source-challenge-0002",
+                                        digest_of(ready, "source-challenge-0002"))
+    assert result.ok, [issue.message for issue in result.issues]
+    source = installed_data(ready, "source-challenge-0002")["source"]
+    assert (source["repo"], source["commit"], source["blob"]) == \
+        (SOURCE_REPO, source_repo.head(), source_repo.blob(TRACE_PATH))
+
+
+def test_pin_accepts_a_crlf_working_copy_of_the_committed_blob(ready, source_repo):
+    """A text file whose working bytes differ from HEAD's blob only in line endings holds the blob's
+    version: the pin records that blob, not a snapshot of the working bytes."""
+    crlf = TRACE_TEXT.replace("\n", "\r\n")
+    source_repo.write(TRACE_PATH, crlf)
+    digest = sha256_hex(crlf.encode("utf-8"))
+    install(ready, "source-challenge",
+            sc_data(pin=False, sha=digest, basis=[basis_entry(sha=digest)]))
+
+    result = review_write.challenge_pin(ready.cfg, "source-challenge-0002",
+                                        digest_of(ready, "source-challenge-0002"))
+
+    assert result.ok, [issue.message for issue in result.issues]
+    source = installed_data(ready, "source-challenge-0002")["source"]
+    assert (source["repo"], source["commit"], source["blob"]) == \
+        (SOURCE_REPO, source_repo.head(), source_repo.blob(TRACE_PATH))
+    assert source["snapshot"] is None
+
+
+def test_pin_accepts_an_lf_working_copy_of_a_crlf_blob(ready, source_repo):
+    """The reverse state: HEAD holds the CRLF bytes and the working file the LF form."""
+    crlf = TRACE_TEXT.replace("\n", "\r\n").encode("utf-8")
+    source_repo.commit(TRACE_PATH, crlf, "crlf trace")
+    source_repo.write(TRACE_PATH, TRACE_TEXT)
+    install(ready, "source-challenge", sc_data(pin=False, sha=sha256_hex(TRACE_TEXT.encode("utf-8"))))
+
+    result = review_write.challenge_pin(ready.cfg, "source-challenge-0002",
+                                        digest_of(ready, "source-challenge-0002"))
+
+    assert result.ok, [issue.message for issue in result.issues]
+    source = installed_data(ready, "source-challenge-0002")["source"]
+    assert (source["repo"], source["commit"], source["blob"]) == \
+        (SOURCE_REPO, source_repo.head(), source_repo.blob(TRACE_PATH))
+    assert source["snapshot"] is None
 
 
 def test_pin_accepts_a_snapshot_with_the_same_bytes(ready, source_repo):

@@ -430,8 +430,8 @@ def test_confirming_with_a_provisional_source_is_refused(kb, source_repo):
         "closes it). Restore it from git, or retire it (kblam review decide source-challenge-0001 --status stale --by "
         "NAME --reason TEXT --expect D) and write a new challenge (kblam challenge new "
         f"{m.TRACE} --lines A-B --by NAME, fill the staged record and kblam put it, which pins the source "
-        "when its worktree's HEAD holds those bytes; where it does not, pin the installed challenge with "
-        "kblam challenge pin source-challenge-NNNN --expect D --snapshot PATH)")
+        "when its worktree's HEAD holds those bytes, line endings aside; where it does not, pin the "
+        "installed challenge with kblam challenge pin source-challenge-NNNN --expect D --snapshot PATH)")
     refusal(kb, run, message, key="source")
     exactly(read(kb, source_repo, "validate"), f"{OK}\n", "validate")
     assert installed(kb)["status"] == "open"
@@ -570,6 +570,31 @@ def test_another_basis_file_changed_is_an_error_once_the_challenge_is_confirmed(
     ]) + "\n"
     exactly(read(kb, source_repo, "validate"), issue, "validate", code=1)
     exactly(read(kb, source_repo, "validate"), issue, "validate", code=1)   # the same tree, same bytes
+
+
+def test_a_basis_file_rewritten_with_other_line_endings_still_resolves(kb, source_repo):
+    """Start: no findings; the trace is committed and clean, and the README basis file is written with
+    CRLF bytes (a fixture edit; the KB root is no Git worktree, so `put` records its digest unpinned).
+    Commands, each bracketed: `challenge new --lines 3-3 --by reviewer-a`, the author's filling (two
+    basis entries), `kblam put`, `kblam review decide source-challenge-0001 --status confirmed --by
+    reviewer-b --reason ... --expect D`, `kblam validate` (a read). Fixture edit: the README is
+    rewritten as the LF form of the same bytes. `kblam validate` then exits 0 again and `challenge
+    show` prints the basis entry `current`: a text file whose bytes differ only in line endings is the
+    version the record was written against (SPEC §5.2.2). The reads change nothing in the KB or the
+    source repository. Acceptance 5."""
+    (kb.root / OTHER_ENTRY).write_bytes(b"manifest, row 102\r\nmanifest, row 103\r\n")
+    staged = stage(kb, source_repo, by="reviewer-a",
+                   basis=[basis_of(SOURCE_ENTRY), basis_of(OTHER_ENTRY, role="counterevidence")])
+    install(kb, source_repo, staged)
+    confirm(kb, source_repo, SC)
+    exactly(read(kb, source_repo, "validate"), f"{OK}\n", "validate")
+
+    (kb.root / OTHER_ENTRY).write_bytes(b"manifest, row 102\nmanifest, row 103\n")
+
+    exactly(read(kb, source_repo, "validate"), f"{OK}\n", "validate")
+    show = read(kb, source_repo, "challenge", "show", SC)
+    assert f"  {OTHER_ENTRY} current: row 102: printed byte values (counterevidence, observed)" \
+        in show.out.splitlines()
 
 
 # --- a missing original capture -------------------------------------------------------------------

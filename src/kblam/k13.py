@@ -561,8 +561,8 @@ def _confirmation_issues(view, reader, rec: Record, info: ChallengeInfo,
         recovery = (f"Restore it from git, or retire it ({RETIRE.format(rid=rid)}) and write a new "
                     f"challenge (kblam challenge new {where} --lines A-B --by NAME, fill the staged "
                     f"record and kblam put it, which pins the source when its worktree's HEAD holds "
-                    f"those bytes; where it does not, pin the installed challenge with kblam challenge "
-                    f"pin source-challenge-NNNN --expect D --snapshot PATH)")
+                    f"those bytes, line endings aside; where it does not, pin the installed challenge "
+                    f"with kblam challenge pin source-challenge-NNNN --expect D --snapshot PATH)")
         identity = identity_recovery(view, rec, trust_state=reader.trust_state)
         if identity is not None:
             recovery = "R" + identity[1:]
@@ -818,8 +818,9 @@ def _use_binding_recovery(view, reader, rec: Record) -> tuple[str, str | None]:
         source = challenge.data.get("source")
         if not records.file_ref(source).pinned:
             return (f"pin {challenge_id} (kblam challenge pin {challenge_id} --expect D, adding "
-                    f"--snapshot PATH where its worktree's HEAD doesn't hold the source's bytes), "
-                    f"confirm it ({CONFIRM.format(rid=challenge_id)}), then run kblam validate again"), rec.status
+                    f"--snapshot PATH where its worktree's HEAD doesn't hold the source's bytes, line "
+                    f"endings aside), confirm it ({CONFIRM.format(rid=challenge_id)}), then run kblam "
+                    f"validate again"), rec.status
         return (f"confirm {challenge_id} ({CONFIRM.format(rid=challenge_id)}), then run kblam "
                 f"validate again"), rec.status
     if info.confirmed and not info.available:

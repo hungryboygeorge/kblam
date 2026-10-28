@@ -181,12 +181,15 @@ def test_a_dirty_working_file_stays_provisional(kb, source_repo):
     assert (data["source"]["repo"], data["source"]["commit"], data["source"]["blob"]) == (None,) * 3
 
 
-def test_a_crlf_working_file_is_captured_as_lf_text_and_stays_provisional(kb, source_repo):
+def test_a_crlf_working_file_is_captured_as_lf_text_and_pins_to_head(kb, source_repo):
+    """The recorded sha256 stays the raw CRLF file's; the pin is HEAD's LF blob, which holds the same
+    bytes line endings aside, so the source is not provisional."""
     crlf = TRACE_TEXT.replace("\n", "\r\n")
     source_repo.write(TRACE_PATH, crlf)
     data = staged(review_stage.challenge_new(kb.cfg, TRACE, (1, 4), "researcher-a"))
     assert data["source"]["sha256"] == sha(crlf)
-    assert data["source"]["commit"] is None          # the blob holds the LF bytes, the file does not
+    assert (data["source"]["repo"], data["source"]["commit"], data["source"]["blob"]) == \
+        (SOURCE_REPO, source_repo.head(), source_repo.blob(TRACE_PATH))
     assert data["source"]["assertion"]["text"] == TRACE_TEXT.rstrip("\n")
 
 

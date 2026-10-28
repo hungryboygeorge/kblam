@@ -231,6 +231,41 @@ def test_a_finding_quoting_the_assertion_of_a_confirmed_challenge_is_one_k14_err
         1, [error, "kblam validate: 1 error(s) in findings/"], "")
 
 
+def test_a_line_ending_rewrite_of_the_source_keeps_the_same_bytes_relation(kb, source_repo):
+    """Start: as the test above -- F-0001 quotes trace line 3 verbatim and source-challenge-0001 is
+    confirmed on lines 3-3 and pinned at HEAD's LF blob; `kblam validate` exits 1 with the same-bytes
+    K14 error. Fixture edit: the working file is rewritten as the CRLF form of the same bytes (the
+    record and the pin are untouched). `kblam validate` again exits 1 with the identical diagnostic,
+    byte for byte: a checkout that differs only in line endings is not another version of the source,
+    so the excerpt still quotes the challenged version and the step it names does not change
+    (SPEC §5.2.4 K14). Neither read changes a file in the KB, and the source repository is unchanged
+    by kblam."""
+    m.quoting_finding(kb, "F-0001", source_repo, "3-3")
+
+    staged = new_challenge(kb, source_repo, m.TRACE)
+    ok_run(install(kb, source_repo, staged, SC_RECORD), put_line("source-challenge-0001", "challenges"))
+
+    error = k14_line(same_bytes(m.TRACE, trace_version(source_repo)))
+    ok_run(decide(kb, source_repo, "source-challenge-0001", "confirmed", "--by", "reviewer-b",
+                  "--reason", "read the source and pinned it"),
+           f"kblam review decide: source-challenge-0001 is now confirmed (subject digest "
+           f"{m.expect(kb, 'source-challenge-0001')[:12]})",
+           "kblam review decide: source-challenge-0001 now affects F-0001; run kblam challenge uses source-challenge-0001 for "
+           "each excerpt and the command that fixes it",
+           error,
+           done_but("review decide", 1))
+
+    run = command(kb, source_repo, set(), "validate")
+    assert (run.code, run.out.splitlines(), run.err) == (
+        1, [error, "kblam validate: 1 error(s) in findings/"], "")
+
+    source_repo.write(m.TRACE_PATH, m.TRACE_TEXT.replace("\n", "\r\n"))
+
+    run = command(kb, source_repo, set(), "validate")
+    assert (run.code, run.out.splitlines(), run.err) == (
+        1, [error, "kblam validate: 1 error(s) in findings/"], "")
+
+
 def test_a_current_approved_use_covers_the_excerpt_and_the_validation_is_clean(kb, source_repo):
     """Start: as the test above, with `validate` failing one K14 error: F-0001 quotes the assertion
     of the confirmed, pinned source-challenge-0001.

@@ -117,9 +117,9 @@ def kb_worktree(repo: SourceRepo) -> dict:
     return snap
 
 
-PIN_REFUSED = (f"kblam challenge pin: the blob at {TRACE} in its worktree's HEAD does not hold exactly "
-               f"these bytes, so source-challenge-0001's source stays provisional. Commit them and pin it again, or "
-               f"pin a copy with --snapshot PATH\n")
+PIN_REFUSED = (f"kblam challenge pin: the blob at {TRACE} in its worktree's HEAD does not hold these "
+               f"bytes, even allowing for CRLF/LF line endings, so source-challenge-0001's source stays "
+               f"provisional. Commit them and pin it again, or pin a copy with --snapshot PATH\n")
 
 
 # --- a dirty worktree ------------------------------------------------------------------------------
@@ -131,12 +131,13 @@ def test_a_dirty_working_file_is_unpinned_and_pinned_only_by_snapshot(kb, source
     resources/mx-docs/notes/full-scan-trace.md --lines 3-3 --by reviewer-a` exits 0 and stages
     source-challenge-0001, changing .kblam/review-staging/source-challenge-0001.yaml and .kblam/review-receipts/source-challenge-0001.json:
     its source carries the working file's sha256 and no pin, because HEAD's blob holds other bytes
-    (SPEC §5.2.2: pin automatically only when the blob has exactly the working bytes). `kblam put`
-    exits 0 and installs it (research-review/challenges/source-challenge-0001.yaml, research-review/INDEX.md,
-    .kblam/review-ids, .kblam/tree.hash; the staged file goes), and `validate` exits 0.
-    `kblam challenge pin source-challenge-0001` then exits 1 with "the blob at ... does not hold exactly these
-    bytes, so source-challenge-0001's source stays provisional ... or pin a copy with --snapshot PATH", changing
-    nothing. `kblam challenge pin source-challenge-0001 --snapshot snapshots/full-scan-trace.md`, a copy of the
+    (SPEC §5.2.2: pin automatically only when the blob has the working bytes, line endings aside).
+    `kblam put` exits 0 and installs it (research-review/challenges/source-challenge-0001.yaml,
+    research-review/INDEX.md, .kblam/review-ids, .kblam/tree.hash; the staged file goes), and `validate`
+    exits 0. `kblam challenge pin source-challenge-0001` then exits 1 with "the blob at ... does not
+    hold these bytes, even allowing for CRLF/LF line endings, so source-challenge-0001's source stays
+    provisional ... or pin a copy with --snapshot PATH", changing nothing.
+    `kblam challenge pin source-challenge-0001 --snapshot snapshots/full-scan-trace.md`, a copy of the
     dirty bytes, exits 0 with "source-challenge-0001 pinned" and writes the record and .kblam/tree.hash alone;
     `validate` exits 0 and `challenge show` prints "version: snapshots/full-scan-trace.md" and
     "state: current" (the working file still holds those bytes). The working file is then rewritten
@@ -231,31 +232,30 @@ def test_a_pinned_challenge_is_read_at_its_blob_while_the_worktree_is_dirty(kb, 
     assert source_repo.snapshot() == src_before
 
 
-def test_a_crlf_checkout_of_an_lf_blob_is_pinned_only_by_snapshot(kb, source_repo):
-    """Start: the nested source repository configured with core.autocrlf=true, so checking the
-    committed LF trace out again gives a CRLF working file that differs from the blob. `kblam
-    challenge new ... --lines 3-3 --by reviewer-a` exits 0: source-challenge-0001's sha256 is the CRLF file's,
-    its assertion is the LF line (a source is read as LF-normalised text), and its source is
-    unpinned because HEAD's blob holds the LF bytes -- a CRLF checkout is not pinned automatically
-    (SPEC §5.2.2). `kblam put` exits 0 and `validate` exits 0. `kblam challenge pin source-challenge-0001` exits 1
-    with "... does not hold exactly these bytes ... or pin a copy with --snapshot PATH" and changes
-    nothing; `kblam challenge pin source-challenge-0001 --snapshot snapshots/full-scan-trace.md`, a copy of the
-    CRLF bytes, exits 0 and writes the record and .kblam/tree.hash alone. `validate` then exits 0 and
-    `challenge show` prints "version: snapshots/full-scan-trace.md" and "state: current"; once the
-    working file is checked out again as LF, the same show prints "state: pinned" -- the snapshot
-    keeps those bytes (Acceptance 1, Acceptance 2)."""
-    source_repo.git("config", "core.autocrlf", "true")
-    (source_repo.root / TRACE_PATH).unlink()
-    source_repo.git("checkout", "--", TRACE_PATH)
-    crlf = (source_repo.root / TRACE_PATH).read_bytes()
-    assert b"\r\n" in crlf and crlf != TRACE_TEXT.encode("utf-8")
+def test_a_crlf_working_copy_of_an_lf_blob_is_pinned_to_head(kb, source_repo):
+    """Start: the nested source repository's trace is committed as LF bytes and its working file is
+    written as the CRLF form of them (as a CRLF checkout makes it; the bytes are written here, so the
+    machine's core.autocrlf plays no part); no records. `kblam challenge new ... --lines 3-3 --by
+    reviewer-a` exits 0: source-challenge-0001's sha256 is the CRLF file's, its assertion is the LF line
+    (a source is read as LF-normalised text), and its source is pinned to HEAD's LF blob, which holds
+    the same bytes line endings aside (SPEC §5.2.2). `kblam put` exits 0 and `validate` exits 0;
+    `challenge show` prints "version: <blob>" and "state: current". `kblam review decide ... --status
+    confirmed` then needs no --snapshot, and `validate` exits 0. The working file is rewritten as LF
+    bytes (the LF clone of the same commit): `challenge show` still prints "version: <blob>" and
+    "state: current", and `validate` still exits 0 -- the record's CRLF digest is the blob's bytes
+    line endings aside (Acceptance 1, Acceptance 2)."""
+    crlf = TRACE_TEXT.replace("\n", "\r\n").encode("utf-8")
+    source_repo.write(TRACE_PATH, crlf)
+    blob = source_repo.blob(TRACE_PATH)
     src_before = source_repo.snapshot()
 
     staged, touched = changes(kb, lambda: m.stage_challenge(kb, source_repo, "3-3", by="reviewer-a"))
     assert touched == {f"{STAGING}/source-challenge-0001.yaml", f"{RECEIPTS}/source-challenge-0001.json"}
     data = plain_data(yaml_rt().load(staged.path.read_bytes().decode("utf-8")))
     assert data["source"]["sha256"] == sha256_hex(crlf)
-    assert (data["source"]["repo"], data["source"]["commit"], data["source"]["blob"]) == (None, None, None)
+    assert (data["source"]["repo"], data["source"]["commit"], data["source"]["blob"]) == \
+        (SOURCE_REPO, source_repo.head(), blob)
+    assert data["source"]["snapshot"] is None
     assert data["source"]["assertion"]["text"] == m.LINE3     # LF text, matched against the LF source
 
     run, touched = changes(kb, lambda: m.put(kb, staged))
@@ -264,37 +264,31 @@ def test_a_crlf_checkout_of_an_lf_blob_is_pinned_only_by_snapshot(kb, source_rep
                        f"{STAGING}/source-challenge-0001.yaml"}
     validates_clean(kb)
 
-    run, touched = changes(kb, lambda: m.pin_challenge(kb, "source-challenge-0001"))
-    assert run.code == 1
-    assert run.err == PIN_REFUSED
-    assert touched == set()
-    assert source_repo.snapshot() == src_before     # no command has written in the source repository
-
-    kb.write(SNAPSHOT, crlf)
-    run, touched = changes(kb, lambda: m.pin_challenge(kb, "source-challenge-0001", snapshot=SNAPSHOT))
-    m.ok(run, "challenge pin")
-    assert touched == {f"{CHALLENGES}/source-challenge-0001.yaml", TREE_HASH}
-    assert source_of(kb, "source-challenge-0001")["snapshot"] == SNAPSHOT
-    assert source_repo.snapshot() == src_before
-
-    validates_clean(kb)
     show, touched = changes(kb, lambda: m.kblam(kb, "challenge", "show", "source-challenge-0001"))
     m.ok(show, "challenge show")
-    assert f"version: {SNAPSHOT}" in show.out
-    assert "state: current" in show.out      # the CRLF working file still holds the snapped bytes
+    assert f"version: {blob}" in show.out
+    assert "state: current" in show.out
+    assert f"\n  {m.LINE3}\n" in show.out
     assert touched == set()
 
-    # The working file checked out as LF again no longer holds the pinned CRLF bytes: the snapshot is
-    # what keeps the source available and pinned, and the assertion is still read at those bytes.
-    source_repo.git("config", "core.autocrlf", "false")
-    (source_repo.root / TRACE_PATH).unlink()
-    source_repo.git("checkout", "--", TRACE_PATH)
+    run, touched = changes(kb, lambda: m.decide(kb, "source-challenge-0001", "confirmed", by="reviewer-b"))
+    m.ok(run, "review decide")
+    assert touched == {f"{CHALLENGES}/source-challenge-0001.yaml", f"{REVIEW}/INDEX.md", TREE_HASH}
+    validates_clean(kb)
+    assert source_repo.snapshot() == src_before     # no command has written in the source repository
+
+    # The LF checkout of the same commit: the working bytes now equal the blob, and the record's
+    # CRLF digest still resolves as current.
+    source_repo.write(TRACE_PATH, TRACE_TEXT)
     assert (source_repo.root / TRACE_PATH).read_bytes() == TRACE_TEXT.encode("utf-8")
+    assert source_of(kb, "source-challenge-0001")["sha256"] == sha256_hex(crlf)
+    # The fixture's own write leaves the index's stat data stale; let git refresh it before the window.
+    source_repo.git("update-index", "-q", "--refresh")
     src_before = source_repo.snapshot()
     show, touched = changes(kb, lambda: m.kblam(kb, "challenge", "show", "source-challenge-0001"))
     m.ok(show, "challenge show")
-    assert f"version: {SNAPSHOT}" in show.out
-    assert "state: pinned" in show.out
+    assert f"version: {blob}" in show.out
+    assert "state: current" in show.out
     assert f"\n  {m.LINE3}\n" in show.out
     assert touched == set()
     validates_clean(kb)

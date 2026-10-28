@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from kblam import gitpin, paths
+from kblam import gitpin, paths, sources
 from kblam.gitpin import GitPin
 from kblam.sources import FileRef, SourceReader, State
 from kblam.view import KBView, load_view
@@ -51,6 +51,50 @@ def key_of(kb, raw: str) -> str:
 def reader_for(kb) -> SourceReader:
     """A reader over the view of the KB as it is on disk, as a validation builds one."""
     return SourceReader(kb.cfg, load_view(kb.cfg))
+
+
+# --- digest forms: line endings --------------------------------------------------------------------
+
+
+def test_digest_matches_a_text_file_across_line_endings_both_ways():
+    lf = b"Row 101\nRow 102\n"
+    crlf = b"Row 101\r\nRow 102\r\n"
+    assert sources.digest_matches(lf, digest(lf))
+    assert sources.digest_matches(crlf, digest(crlf))
+    for stored, candidate in ((lf, crlf), (crlf, lf)):
+        assert sources.digest_matches(candidate, digest(stored))
+        assert sources.digest_matches(stored, digest(candidate))
+    # A mixed-EOL file normalises to either form, so it matches a digest recorded from either checkout.
+    mixed = b"Row 101\r\nRow 102\n"
+    assert sources.digest_matches(mixed, digest(lf))
+    assert sources.digest_matches(mixed, digest(crlf))
+
+
+def test_digest_matches_a_binary_file_only_by_its_exact_bytes():
+    """A NUL byte or invalid UTF-8 makes the file binary: it has no line-ending forms."""
+    nul = b"\x00Row 101\r\n\x00Row 102\r\n"
+    assert sources.digest_matches(nul, digest(nul))
+    assert not sources.digest_matches(nul.replace(b"\r\n", b"\n"), digest(nul))
+    invalid = b"\xffRow 101\r\n"
+    assert sources.digest_matches(invalid, digest(invalid))
+    assert not sources.digest_matches(invalid.replace(b"\r\n", b"\n"), digest(invalid))
+
+
+def test_digest_matches_keeps_a_lone_cr_apart_from_an_lf():
+    """normalise_newlines is not the rule: a lone CR is not a line ending."""
+    lone = b"Row 101\rRow 102\n"
+    lf = b"Row 101\nRow 102\n"
+    assert sources.digest_matches(lone, digest(lone))
+    assert not sources.digest_matches(lf, digest(lone))
+    assert not sources.digest_matches(lone, digest(lf))
+
+
+def test_digest_forms_hashes_each_distinct_form_once(monkeypatch):
+    calls = []
+    real = sources.sha256_hex
+    monkeypatch.setattr(sources, "sha256_hex", lambda data: calls.append(data) or real(data))
+    forms = sources.digest_forms(b"Row 101\r\nRow 102\n")
+    assert len(calls) == len(set(calls)) == len(forms) == 3
 
 
 # --- the four states ------------------------------------------------------------------------------
@@ -117,6 +161,50 @@ def test_a_provisional_file_with_other_bytes_is_stale(kb):
     assert resolved.message == "the working file has other bytes"
     assert resolved.error is None
     assert dict(reader.reads) == {("working", raw): 1}
+
+
+def test_a_crlf_recorded_digest_matches_an_lf_working_file(kb, source_repo):
+    """The clone case: a record written from a CRLF checkout resolves on an LF checkout of the same
+    file, because the digest's LF form is the working bytes."""
+    raw = source_repo.kb_path()
+    crlf_digest = digest(TRACE_TEXT.replace("\n", "\r\n").encode("utf-8"))
+    reader = reader_for(kb)
+    resolved = reader.resolve(ref(raw, crlf_digest))
+    assert resolved.state is State.CURRENT
+    assert resolved.data == TRACE_BYTES
+    assert resolved.message == ""
+    assert dict(reader.reads) == {("working", raw): 1}
+
+
+def test_an_lf_recorded_digest_matches_a_crlf_working_file(kb, source_repo):
+    raw = source_repo.kb_path()
+    crlf = TRACE_TEXT.replace("\n", "\r\n").encode("utf-8")
+    source_repo.write(TRACE_PATH, crlf)
+    resolved = reader_for(kb).resolve(ref(raw, digest(TRACE_BYTES)))
+    assert resolved.state is State.CURRENT
+    assert resolved.data == crlf
+
+
+def test_a_crlf_recorded_digest_is_pinned_when_the_working_file_is_gone(kb, source_repo):
+    raw = source_repo.kb_path()
+    crlf_digest = digest(TRACE_TEXT.replace("\n", "\r\n").encode("utf-8"))
+    _sha, pin = trace_pin(source_repo)
+    (kb.root / raw).unlink()
+    resolved = reader_for(kb).resolve(ref(raw, crlf_digest, repo=pin.repo, commit=pin.commit, blob=pin.blob))
+    assert resolved.state is State.PINNED
+    assert resolved.data == TRACE_BYTES
+
+
+def test_a_snapshot_that_differs_only_in_line_endings_is_no_copy(kb):
+    """A snapshot is a copy of exactly those bytes: line-ending tolerance stops at the working file."""
+    raw = "evidence/2026-09-22-ratio/log.txt"
+    snapshot = "evidence/2026-09-22-ratio/snapshots/log-v2.txt"
+    kb.write(raw, b"other bytes the record does not describe\n")
+    kb.write(snapshot, SOURCE_TEXT.replace("\n", "\r\n"))
+    resolved = reader_for(kb).resolve(ref(raw, digest(SOURCE_TEXT.encode()), snapshot=snapshot))
+    assert resolved.state is State.UNAVAILABLE
+    assert resolved.data is None
+    assert "the snapshot is missing or has other bytes" in resolved.message
 
 
 def test_a_provisional_file_that_is_missing_is_unavailable(kb):

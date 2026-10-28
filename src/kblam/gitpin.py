@@ -6,7 +6,6 @@ is `subprocess.run(["git", "-C", <dir>, ...], check=False, capture_output=True)`
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import subprocess
@@ -164,13 +163,22 @@ def read_blob(toplevel: Path, blob: str) -> bytes | None:
     return done.stdout if not done.returncode else None
 
 
+def _digest_matches(data: bytes, sha256: str) -> bool:
+    """sources.digest_matches, imported at call time: sources imports this module at load, so the shared
+    predicate cannot be imported at the top without a cycle. A blob whose bytes differ from a text
+    file's only in line endings still holds the recorded bytes (the CRLF checkout of an LF blob)."""
+    from kblam.sources import digest_matches
+    return digest_matches(data, sha256)
+
+
 def verify_pin(cfg: Config, raw_path: str, sha256: str, pin: GitPin, *,
                read: Callable[[Path, str], bytes | None] = read_blob,
                queries: PinQueries | None = None) -> PinCheck:
     """Verify a stored pin (SPEC §5.2.2): cfg.repo_root / pin.repo is the owning worktree of the resolved
     path (paths.resolve); both IDs are lowercase hex of oid_length's length; `cat-file -t <commit>` prints
     commit; `ls-tree <commit> -- <path relative to the toplevel>` maps the path to `blob`; and
-    `read(toplevel, blob)` hashes to sha256. Callers pass `read` and `queries` to share caches
+    `read(toplevel, blob)` hashes to sha256, line endings aside for a text file (sources.digest_matches).
+    Callers pass `read` and `queries` to share caches
     (sources.SourceReader.blob and .pin_queries). A raw_path that paths refuses is invalid."""
     queries = queries if queries is not None else PinQueries()
     try:
@@ -211,7 +219,7 @@ def verify_pin(cfg: Config, raw_path: str, sha256: str, pin: GitPin, *,
     data = read(toplevel, pin.blob)
     if data is None:
         return PinCheck("absent", f"blob {pin.blob} is not in {pin.repo}")
-    if hashlib.sha256(data).hexdigest() != sha256:
+    if not _digest_matches(data, sha256):
         return PinCheck("invalid", f"blob {pin.blob} does not hash to {sha256}")
     return PinCheck("ok", "", data)
 
@@ -219,11 +227,10 @@ def verify_pin(cfg: Config, raw_path: str, sha256: str, pin: GitPin, *,
 def auto_pin(cfg: Config, raw_path: str, sha256: str, *,
              read: Callable[[Path, str], bytes | None] = read_blob) -> GitPin | None:
     """The pin to record for a file, or None: the owning worktree's HEAD commit, when HEAD's tree holds a
-    blob at the path whose raw bytes hash to `sha256`. `challenge new`, basis entries and `--evidence`
-    pass the working file's sha256 (SPEC §5.2.2: pin automatically only when HEAD's blob has exactly the
-    working bytes); `challenge pin` passes source.sha256. None when the file is in no worktree, is not in
-    HEAD's tree, has other bytes there (a dirty file, or a CRLF checkout of an LF blob), or there is no
-    HEAD."""
+    blob at the path whose bytes hash to `sha256`, line endings aside for a text file
+    (sources.digest_matches). `challenge new`, basis entries and `--evidence` pass the working file's
+    sha256; `challenge pin` passes source.sha256. None when the file is in no worktree, is not in HEAD's
+    tree, has other bytes there (a dirty file), or there is no HEAD."""
     try:
         target = paths.resolve(cfg, raw_path)
     except paths.PathRefused:
@@ -245,6 +252,6 @@ def auto_pin(cfg: Config, raw_path: str, sha256: str, *,
     if blob is None:
         return None
     data = read(toplevel, blob)
-    if data is None or hashlib.sha256(data).hexdigest() != sha256:
+    if data is None or not _digest_matches(data, sha256):
         return None
     return GitPin(repo or ".", commit, blob)

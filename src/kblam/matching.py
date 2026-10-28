@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from kblam import paths
+from kblam import paths, sources
 from kblam.finding import normalise_newlines
 
 # A byte that ends a run of plain ASCII: a CR (it may pair with a following LF) or the first byte of
@@ -153,6 +153,9 @@ class ExcerptMatch:
     binary: bool                  # source classification: NUL bytes or not valid UTF-8
     tag_sha256: str               # tag_sha256(body_lines, start, end)
     is_hex: bool = False          # hex rendering, excluded from K14 text relations and checked uses
+    source_digests: frozenset[str] = frozenset()  # every digest form of the source bytes
+                                  # (sources.digest_forms): a challenge recorded under any of them is
+                                  # the version this excerpt quotes, whatever its checkout's line endings
 
 
 def finding_matches(view, reader, finding) -> list[ExcerptMatch]:
@@ -218,6 +221,7 @@ def _excerpt_match(view, reader, finding, ordinal: int, index: int) -> ExcerptMa
     if data is None:
         return ExcerptMatch(**fields)
     fields["source_sha256"] = hashlib.sha256(data).hexdigest()
+    fields["source_digests"] = sources.digest_forms(data)
     text = _source_text(data)
     fields["binary"] = text is None
     # Hex bytes have K10's verdict and K4/K5 exemption, but no assertion span for K14: schema 1's

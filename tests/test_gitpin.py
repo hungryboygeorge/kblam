@@ -73,20 +73,55 @@ def test_no_auto_pin_with_a_dirty_file(kb, source_repo):
     assert gitpin.auto_pin(cfg, raw, digest(dirty)) is None
 
 
-def test_no_auto_pin_for_a_crlf_checkout_of_an_lf_blob(kb, source_repo):
+def test_auto_pin_accepts_a_crlf_working_copy_of_an_lf_blob(kb, source_repo):
+    """A text file whose working bytes differ from HEAD's blob only in line endings is HEAD's version:
+    the CRLF working bytes pin to the LF blob, and that pin verifies against the recorded CRLF digest.
+    The bytes are written, not checked out, so the machine's core.autocrlf plays no part."""
     cfg = kb.cfg
     raw = source_repo.kb_path()
-    source_repo.git("config", "core.autocrlf", "true")
-    (kb.root / raw).unlink()
-    source_repo.git("checkout", "--", TRACE_PATH)
+    crlf = TRACE_TEXT.replace("\n", "\r\n").encode("utf-8")
+    source_repo.write(TRACE_PATH, crlf)
     working = (kb.root / raw).read_bytes()
-    assert b"\r\n" in working and working != TRACE_BYTES
+    assert working == crlf and working != TRACE_BYTES
 
-    assert gitpin.auto_pin(cfg, raw, digest(working)) is None
-    # The blob is the LF text, unchanged: the CRLF working bytes are what makes the file provisional.
-    pin = gitpin.auto_pin(cfg, raw, digest(TRACE_BYTES))
+    pin = gitpin.auto_pin(cfg, raw, digest(working))
     assert pin == GitPin(SOURCE_REPO, source_repo.head(), source_repo.blob(TRACE_PATH))
-    assert gitpin.verify_pin(cfg, raw, digest(working), pin).status == "invalid"
+    check = gitpin.verify_pin(cfg, raw, digest(working), pin)
+    assert check.status == "ok"
+    assert check.data == TRACE_BYTES
+
+    # An extra line is another version, whatever its line endings.
+    source_repo.write(TRACE_PATH, crlf + b"Row 104: written after the commit.\r\n")
+    assert gitpin.auto_pin(cfg, raw, digest(crlf + b"Row 104: written after the commit.\r\n")) is None
+
+
+def test_auto_pin_accepts_an_lf_working_copy_of_a_crlf_blob(kb, source_repo):
+    """The reverse checkout: HEAD holds the CRLF bytes and the working file the LF form of them."""
+    cfg = kb.cfg
+    crlf = TRACE_TEXT.replace("\n", "\r\n").encode("utf-8")
+    source_repo.commit("notes/crlf.md", crlf, "crlf trace")
+    raw = source_repo.kb_path("notes/crlf.md")
+    source_repo.write("notes/crlf.md", TRACE_BYTES)
+    assert (kb.root / raw).read_bytes() == TRACE_BYTES
+    assert TRACE_BYTES != crlf
+
+    pin = gitpin.auto_pin(cfg, raw, digest(TRACE_BYTES))
+    assert pin == GitPin(SOURCE_REPO, source_repo.head(), source_repo.blob("notes/crlf.md"))
+    assert gitpin.verify_pin(cfg, raw, digest(TRACE_BYTES), pin).status == "ok"
+
+
+def test_no_auto_pin_for_a_binary_file_with_other_line_endings(kb, source_repo):
+    """A NUL byte makes the file binary: only its exact bytes are what HEAD holds."""
+    cfg = kb.cfg
+    crlf = b"\x00Row 101\r\n\x00Row 102\r\n"
+    source_repo.commit("notes/binary.bin", crlf, "binary")
+    raw = source_repo.kb_path("notes/binary.bin")
+    lf = crlf.replace(b"\r\n", b"\n")
+    source_repo.write("notes/binary.bin", lf)
+
+    assert gitpin.auto_pin(cfg, raw, digest(lf)) is None
+    assert gitpin.auto_pin(cfg, raw, digest(crlf)) == \
+        GitPin(SOURCE_REPO, source_repo.head(), source_repo.blob("notes/binary.bin"))
 
 
 def test_no_auto_pin_for_a_file_outside_head(kb, source_repo):

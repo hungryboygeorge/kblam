@@ -191,7 +191,9 @@ def _relation(info: ChallengeInfo, match: ExcerptMatch) -> str | None:
         return None
     text, lines = assertion
     sha256 = info.rec.data["source"].get("sha256")
-    if match.source_sha256 == sha256:
+    # Any digest form of the source bytes counts as the recorded version: a file whose checkout differs
+    # only in line endings is not another version (sources.digest_forms).
+    if isinstance(sha256, str) and sha256 in match.source_digests:
         if info.span is not None and any(start < info.span[1] and info.span[0] < end
                                          for start, end in match.spans):
             return "same"

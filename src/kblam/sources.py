@@ -27,6 +27,34 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _line_ending_forms(data: bytes) -> tuple[bytes, ...]:
+    """The CRLF and LF forms of `data`, when it is text: no NUL byte and valid UTF-8 (kblam's definition
+    of a binary file). A binary file has no line-ending forms. A lone CR is not a line ending here, so
+    `normalise_newlines` is not the rule."""
+    if b"\0" in data:
+        return ()
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return ()
+    lf = data.replace(b"\r\n", b"\n")
+    return lf, lf.replace(b"\n", b"\r\n")
+
+
+def digest_forms(data: bytes) -> frozenset[str]:
+    """Every sha256 `data` may be recorded under: the raw bytes, and for a text file their CRLF-to-LF and
+    LF-to-CRLF forms, so a file whose bytes differ only in line endings matches a digest recorded from
+    another checkout of it. Each distinct byte form is hashed at most once."""
+    return frozenset(sha256_hex(form) for form in {data, *_line_ending_forms(data)})
+
+
+def digest_matches(data: bytes, sha256: str) -> bool:
+    """Whether `sha256` is the digest of `data` or of a line-ending form of it (digest_forms): the one
+    test every raw-bytes comparison of a recorded digest uses, so a LF and a CRLF checkout of one text
+    file agree. A binary file matches only its exact bytes."""
+    return sha256 in digest_forms(data)
+
+
 def _canonical_key(cfg: Config, raw) -> str | None:
     """paths.canonical_key of a value a record supplied, or None when the value is no path at all."""
     if not isinstance(raw, str):
@@ -250,7 +278,7 @@ class SourceReader:
                 if check.status == "invalid" and error is None:
                     error = check.message
 
-        if working is not None and sha256_hex(working) == expected:
+        if working is not None and digest_matches(working, expected):
             return Resolved(State.CURRENT, working, "", key, error)
         if pinned_bytes is not None:
             return Resolved(State.PINNED, pinned_bytes, "", key, error)
