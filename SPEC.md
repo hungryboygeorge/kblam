@@ -176,7 +176,7 @@ Research behind this design (the sources are listed under "About this document")
     ├── pairs.sqlite           # Jev answers and "checked" marks (§6.5)
     ├── embeddings.sqlite      # embedding vector cache (§6.1)
     ├── calls.jsonl            # one line per Jev request: model id, tokens, cost, latency
-    ├── checks.jsonl           # one line per check: candidates with reasons, verdicts (IDs and fingerprints, no finding text)
+    ├── checks.jsonl           # one line per check: candidates with reasons, verdicts (IDs and fingerprints, no finding text), not-raised verdicts
     ├── recheck.jsonl          # one line per check: command a recheck considered: IDs, digests, approver, outcome (no command text, §7)
     ├── recheck/               # F-NNNN.log: the output of that finding's last recheck (§7)
     ├── review.jsonl           # review, unchecked and rejected items (§6.4, §6.5); an open review or unchecked item fails `validate`, a rejected one does not
@@ -1207,7 +1207,9 @@ replaces). Each check's candidate set, with the reasons each matched, is logged 
   `similar <total> (embed <cosine> + link <bonus>)` or
   `similar <total> (bm25 <raw> + topic <bonus> + link <bonus>)`, zero terms omitted. `over_budget`
   and `different_scope` are ID lists; `different_scope` holds every finding with a disjoint scope
-  that would otherwise be eligible (under BM25, the linked or nonzero-score ones).
+  that would otherwise be eligible (under BM25, the linked or nonzero-score ones). `not_raised`
+  lists each verdict §6.4's not-raised rule held back, as `verdict`, `existing_id` and `reason`
+  (`depends_on` or `reported`); it is `[]` when there is none.
 
 ### 6.2 Questions per pair
 
@@ -1321,7 +1323,7 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
 | `cannot_both_be_true` | p ≥ 0.58, confidence ≥ 0.46 | **reject** | "probable conflict with F-0102 (p=…): rewrite F-0102 in place so it states the current fact, or correct this finding" |
 | `revision` | noul ≥ 0.75 | **reject** | "this reads as a correction; rewrite the original finding instead" |
 | `quantity_conflict` (§6.3) | code | **reject** | §6.3 |
-| `restates_and_extends` | p ≥ 0.48, confidence ≥ 0.34 | **review** | "this restates F-0088 and adds detail; move the detail into F-0088 (kblam edit F-0088)" |
+| `restates_and_extends` | p ≥ 0.48, confidence ≥ 0.34 | **review**; not raised for a pair linked by `depends_on` or against a reported finding (below) | "this restates F-0088 and adds detail; move the detail into F-0088 (kblam edit F-0088)" |
 | `low_confidence` | no verdict fires on the pair and confidence < 0.3 | **review** | "Jev could not place this against F-0102 (winner …, confidence …); read both" |
 | otherwise | | accept | |
 
@@ -1352,6 +1354,30 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   changes: the `put` of the edited finding re-checks the pair and raises a new item if a verdict
   still fires. The adjudicator closes one by editing or merging findings (§8.1), with `kblam rm`
   when a merge leaves a finding nothing to state (§7), or by resolving it.
+- **Not raised.** A `restates_and_extends` verdict raises no item when either finding lists the
+  other in `depends_on`, because the link says one is meant to build on the other, or when the
+  existing finding is reported (§4) and the new one is not, because no finding may build on a
+  reported one (K11), so the detail cannot move into it. A finding ID mentioned in the text is not
+  a link. Jev is still asked and the answer cached; the rule applies after the `low_confidence`
+  fallback and the mismatch demotion (below), so adding or removing a link re-decides the pair
+  from the cached answer. The other verdicts, `quantity_conflict` included, still fire on a linked
+  or reported pair, so a link is no way around them. The rule reads the pair in the direction it
+  was asked (Direction, below): `audit`, which takes the higher ID as `new`, raises the item when
+  only the higher ID is reported. Each such verdict is logged (`checks.jsonl`, §6.1) and printed
+  once, even when a resolution also covers it: "kblam put: not raised: restates_and_extends F-0002
+  vs F-0001 (p 0.60, confidence 0.70), because F-0002 lists F-0001 in depends_on, so it is meant to
+  build on F-0001. The contradiction and same-fact checks still ran; nothing to do." (`check` and
+  `audit` print it indented, without `kblam put: `). Against a reported finding the line says
+  "because F-0001 is reported: no finding may build on it, so the detail cannot move into it". An
+  open item on the same pair in the same direction closes when the next check of its `new` finding
+  holds the verdict back, with a close reason such as "not raised any more: F-0002 lists F-0001 in
+  depends_on, so it is meant to build on F-0001", and the line adds "It closed R-…, which an
+  earlier check raised." before its last sentence. A change to
+  `depends_on` alone leaves the fingerprint (§5.1) and the state hashes as they were, so it is
+  re-decided by `kblam put` and `kblam check F-x`, but not by `kblam check` with no IDs,
+  `validate --record`, the Stop hook or `kblam audit`, which skip a finding checked at its
+  fingerprint or a pair with a cached answer (§6.5). A link is added through `put` in practice,
+  since the hooks deny other writes to `findings/` (§8).
 - **Item IDs.** A review or rejected item's ID is `R-` and the first 8 hex digits of the sha256 of
   the JSON list [verdict, existing ID, existing fingerprint, new ID, new fingerprint], with nulls
   for the missing side of a `revision` item, so raising the same item again doesn't duplicate it.
@@ -2899,8 +2925,11 @@ reject nothing (§6.4) until they are recalibrated.
 After calibration the verdicts are watched in use. This is not a pre-registered test: which pairs
 get checked, and so which items exist, depends on the pipeline (desk-jev-wording A3). For each
 verdict, the items it raised that have closed are counted: an item closed with `resolve --distinct`
-is a false alarm, and one closed by an edit, a merge or a removal is not. Some of the latter were
-false alarms that an unrelated edit closed, so the measured share of false alarms is a lower bound.
+is a false alarm, and one closed by an edit, a merge, a removal or §6.4's not-raised rule is not.
+Some of the latter were false alarms that an unrelated edit closed, so the measured share of false
+alarms is a lower bound. A verdict the not-raised rule holds back raises no item, so it is in
+neither count, and `restates_and_extends` is measured without the pairs linked by `depends_on` and
+those against a reported finding.
 Once at least 20 items of a verdict have closed, recalibrating it (§10.3–§10.5, on pairs that
 include long claims) is due when that share exceeds what its mode's pre-registered bar allows: 10%
 for a reject verdict, counted over its rejected items, and 50% for a review verdict. Until then the

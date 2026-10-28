@@ -276,7 +276,11 @@ The write is accepted, but `kblam validate` (and so pre-commit and the Stop hook
 item is open:
 
 - `restates_and_extends`: the new finding restates an existing one and adds detail; move the
-  detail into the existing finding (`kblam edit`).
+  detail into the existing finding (`kblam edit`). It is not raised when either finding lists the
+  other in `depends_on` (a premise you build on), nor against a reported finding when yours is not
+  reported, since nothing may build on one. Naming the other finding in the text is not a link, and
+  `same_fact`, `cannot_both_be_true` and `quantity_conflict` still apply, so list a premise only
+  because you build on it, not to get past a check. A "not raised:" line needs no action.
 - `low_confidence`: Jev could not place the pair; read both findings.
 - Reject verdicts that `kblam check`, `kblam audit` or the Stop hook find on findings already in
   `{{kb_root}}/`.
