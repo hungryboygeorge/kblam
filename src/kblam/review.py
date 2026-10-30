@@ -485,15 +485,23 @@ def _state_in_tree(item: ReviewItem, findings: dict[str, Finding], fps: dict[str
         f"hashes on its rejected item, which can then be resolved")
 
 
-def resolve(cfg: Config, item_id: str, reason: str) -> list[ReviewItem]:
+def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
+            reaffirm: bool = False) -> list[ReviewItem]:
     """`kblam resolve <id> --distinct "<reason>"`: close a review or rejected item that Jev misread and
     append its resolution to the committed kblam.resolutions.jsonl (§6.4 Resolutions), so its sides are
     not raised again, on any clone, until a claim or scope changes: `distinct` on both sides' (ID, state
     hash) for an item on a pair, `not_revision` on the finding's side for a `revision` item. A rejected
     item's staged finding then puts through. A quantity_conflict is refused: no resolution covers one
     (§6.3). Returns every item it closed: the open review and rejected items on the same (ID, fingerprint)
-    sides, quantity conflicts excepted."""
-    reason = " ".join(reason.split())
+    sides, quantity conflicts excepted.
+
+    With `reaffirm` and no `reason`, `kblam resolve <id> --reaffirm` records the pair's earlier resolution
+    again at the item's current state hashes, quoting the first reason and date rather than asking an
+    adjudicator to retype them: for an item Jev raised again after a claim or scope edit that leaves the two
+    facts distinct. Only a review item on a pair can be reaffirmed (a revision item has one side; a rejected
+    item's finding is not installed, so --distinct is the command that puts it through)."""
+    if reason is not None:
+        reason = " ".join(reason.split())
     with locked(cfg, f"resolve {item_id}", mutating=False):
         items = load_items(cfg)
         view = load_view(cfg)
@@ -511,19 +519,46 @@ def resolve(cfg: Config, item_id: str, reason: str) -> list[ReviewItem]:
             raise ReviewError(f"{item_id} is already closed ({item.close_reason})")
         if item.verdict == QUANTITY_CONFLICT:
             raise ReviewError(
-                f"{item_id} is a quantity_conflict, which code found and no resolution covers (SPEC §6.3): "
+                f"{item_id} is a quantity_conflict, which code found and no resolution covers: "
                 f"{item.new_id} and {item.existing_id} give one named quantity different values. If the two "
                 f"findings measure different things, rename the quantity in one of them; otherwise edit a finding "
                 f"so they give one value (kblam edit {item.existing_id} or kblam edit {item.new_id})")
         revision = item.verdict == REVISION
-        if not reason:
-            raise ReviewError(f"--distinct needs a reason: say why {item.new_id} states a fact directly rather "
-                              f"than correcting an earlier claim" if revision else
-                              "--distinct needs a reason: say why the two findings state different facts")
         sides = [(item.new_id, item.new_fp, item.new_state)]
         if not revision:
             sides.append((item.existing_id, item.existing_fp, item.existing_state))
         findings = _findings_by_id(view)
+        if reaffirm:
+            if revision:
+                raise ReviewError(
+                    f"{item_id} is a revision item, which has one side, so there is no pair resolution to "
+                    f"reaffirm. If {item.new_id} states a fact directly rather than correcting an earlier "
+                    f"claim, run kblam resolve {item_id} --distinct REASON")
+            if item.kind == "rejected":
+                try:
+                    for finding_id, fp, state in sides:
+                        if state is None:  # recorded before M6.10: the tree must still hold that version
+                            _state_in_tree(item, findings, fps, finding_id, fp)
+                except ReviewError:
+                    raise ReviewError(
+                        f"{item_id} is a rejected item recorded by an older kblam, without the state hashes a "
+                        f"resolution needs, and its finding is no longer staged at that version, so neither "
+                        f"--reaffirm nor --distinct can close it yet. Leave it as it is and tell the user") from None
+                raise ReviewError(
+                    f"{item_id} is a rejected item: the put was refused, so the finding it names is not installed "
+                    f"and there is nothing to reaffirm. If the two findings state different facts, run kblam "
+                    f"resolve {item_id} --distinct REASON; the staged finding then puts through")
+            earlier = resolutions.earlier_distinct(resolutions.load(cfg), item.new_id, item.existing_id)
+            if earlier is None:
+                raise ReviewError(
+                    f"{item_id}: {item.new_id} and {item.existing_id} were never resolved as distinct, so there "
+                    f"is no earlier resolution to reaffirm. If they state different facts, run kblam resolve "
+                    f"{item_id} --distinct REASON")
+            reason = resolutions.reaffirmed_reason(earlier)
+        elif not reason:
+            raise ReviewError(f"--distinct needs a reason: say why {item.new_id} states a fact directly rather "
+                              f"than correcting an earlier claim" if revision else
+                              "--distinct needs a reason: say why the two findings state different facts")
         states = [(finding_id, state or _state_in_tree(item, findings, fps, finding_id, fp))
                   for finding_id, fp, state in sides]
         kind = resolutions.NOT_REVISION if revision else resolutions.DISTINCT

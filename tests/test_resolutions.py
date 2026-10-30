@@ -24,7 +24,8 @@ from kblam.review import ReviewItem, load_items, save_items
 from kblam.store import edit_finding
 from kblam.view import load_view
 
-from test_check import E1, E2, N, do_put, jkb, kinds, open_ids, quantity, run, stage  # noqa: F401 (jkb is a fixture)
+from test_check import (E1, E2, N, N2, do_put, jkb, kinds, open_ids, quantity, run,  # noqa: F401 (jkb is a fixture)
+                        stage)
 
 REASON = "the MX-100 figure is the other warm-up phase"
 
@@ -93,7 +94,7 @@ def test_resolving_a_pair_appends_a_distinct_resolution_on_both_state_hashes(jkb
     assert run(jkb, "resolve", item_id, "--distinct", f"  {REASON}\n") == 0
     out = capsys.readouterr().out
     assert f"kblam resolve: closed {item_id} (restates_and_extends F-0002 vs F-0001): distinct: {REASON}" in out
-    assert "recorded the resolution in kblam.resolutions.jsonl (SPEC §6.4); commit it" in out
+    assert "recorded the resolution in kblam.resolutions.jsonl; commit it" in out
     text = (jkb.root / RESOLUTIONS_NAME).read_text(encoding="utf-8")
     record = json.loads(text)
     assert text == json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n"  # one line, keys sorted
@@ -161,6 +162,32 @@ def test_earlier_distinct_ignores_other_pairs_a_not_revision_line_and_no_match()
     assert resolutions.earlier_distinct([], "F-0001", "F-0002") is None
     assert resolutions.earlier_distinct([other, revision], "F-0001", "F-0002") is None
     assert resolutions.earlier_distinct([pair, other, revision], "F-0001", "F-0002") is pair
+
+
+# --- the reason a reaffirm line records -----------------------------------------------------------
+
+
+def test_a_reaffirmed_reason_quotes_a_plain_earlier_line():
+    earlier = pair_line(resolutions.DISTINCT, "F-0001", "F-0002",
+                        "the warm-up figures are measured on different runs", "2026-09-25")
+    assert resolutions.reaffirmed_reason(earlier) == (
+        "reaffirmed: the warm-up figures are measured on different runs "
+        "(first resolved as distinct on 2026-09-25 UTC)")
+
+
+def test_a_reaffirmed_reason_never_nests_and_keeps_the_original_date():
+    earlier = pair_line(resolutions.DISTINCT, "F-0001", "F-0002",
+                        "reaffirmed: the pair states distinct facts (first resolved as distinct on 2026-09-25 UTC)",
+                        "2026-10-20")  # the reaffirm's own date: not the first resolution's
+    assert resolutions.reaffirmed_reason(earlier) == (
+        "reaffirmed: the pair states distinct facts (first resolved as distinct on 2026-09-25 UTC)")
+
+
+def test_a_reaffirmed_reason_keeps_quotes_and_parentheses_in_the_earlier_reason():
+    reason = 'the "warm-up" figures (90 s here, 60 s there) are measured on different runs'
+    earlier = pair_line(resolutions.DISTINCT, "F-0001", "F-0002", reason, "2026-09-25")
+    assert resolutions.reaffirmed_reason(earlier) == (
+        f'reaffirmed: {reason} (first resolved as distinct on 2026-09-25 UTC)')
 
 
 # --- what a resolution suppresses ------------------------------------------------------------------
@@ -290,7 +317,7 @@ def test_resolve_refuses_a_quantity_conflict(jkb, capsys):
     capsys.readouterr()
     assert run(jkb, "resolve", item_id, "--distinct", "they measure different things") == 1
     err = capsys.readouterr().err
-    assert f"{item_id} is a quantity_conflict, which code found and no resolution covers (SPEC §6.3)" in err
+    assert f"{item_id} is a quantity_conflict, which code found and no resolution covers:" in err
     assert "If the two findings measure different things, rename the quantity in one of them" in err
     assert "otherwise edit a finding so they give one value (kblam edit F-0001 or kblam edit F-0002)" in err
     assert open_ids(jkb) == [item_id] and not (jkb.root / RESOLUTIONS_NAME).exists()
@@ -434,3 +461,170 @@ def test_an_older_rejected_item_takes_its_state_hashes_from_the_next_refused_put
     assert (again.id, again.new_state, again.existing_state) == (item.id, state(N), state(E1))
     assert run(jkb, "resolve", item.id, "--distinct", REASON) == 0
     assert run(jkb, "put", str(staged)) == 0
+
+
+# --- resolve --reaffirm: re-record the pair's earlier resolution at the current versions (F4) ---------
+
+N3 = "Motor output is steady after one and a half minutes of warm-up."
+
+
+def re_raised(kb, relation=("restates_and_extends", 0.60, 0.70)) -> str:
+    """The pair resolved distinct, then F-0002's claim rewritten so Jev raises it again: the new item's ID."""
+    earlier_id = restated(kb)
+    assert run(kb, "resolve", earlier_id, "--distinct", REASON) == 0
+    kb.fake.relations[(E1, N2)] = relation
+    assert rewrite(kb, "F-0002", N, N2).ok
+    item_id, = open_ids(kb)
+    return item_id
+
+
+def age_the_first_line(kb, day: str) -> None:
+    """Date the pair's first resolution in the past, as a resolution another clone recorded on that day."""
+    rows = lines(kb)
+    rows[0]["date"] = day
+    kb.write(RESOLUTIONS_NAME, "".join(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n"
+                                       for row in rows))
+
+
+def test_reaffirm_records_the_earlier_reason_at_the_current_state_hashes(jkb, capsys):
+    item_id = re_raised(jkb)
+    first, = lines(jkb)
+    capsys.readouterr()
+    assert run(jkb, "validate") == 1
+    assert item_id in capsys.readouterr().out  # validate names the item to reaffirm
+
+    assert run(jkb, "resolve", item_id, "--reaffirm") == 0
+    out = capsys.readouterr().out
+    composed = f"reaffirmed: {REASON} (first resolved as distinct on {first['date']} UTC)"
+    assert f"kblam resolve: closed {item_id} (restates_and_extends F-0002 vs F-0001): distinct: {composed}" in out
+    assert ("kblam resolve: recorded the resolution in kblam.resolutions.jsonl; commit it, so every clone of "
+            "the repository has it") in out
+    assert "SPEC" not in out
+    first, second = lines(jkb)
+    assert set(second) == {"date", "kind", "reason", "sides"}  # no new key: an older kblam must read the line
+    assert (second["kind"], second["reason"]) == ("distinct", composed)
+    assert second["sides"] == [["F-0001", state(E1)], ["F-0002", state(N2)]]  # the current states
+    assert second["date"] in utc_days()
+    closed = {(i.id, i.status): i for i in load_items(jkb.cfg)}
+    assert closed[(item_id, "closed")].close_reason == f"distinct: {composed}"
+    assert open_ids(jkb) == []
+    assert run(jkb, "validate") == 0
+    capsys.readouterr()
+    assert run(jkb, "check", "F-0002") == 0  # the pair is not raised again at those states
+    assert "resolved as distinct, not raised: restates_and_extends F-0002 vs F-0001" in capsys.readouterr().out
+
+
+def test_reaffirm_accepts_a_low_confidence_item(jkb):
+    item_id = re_raised(jkb, ("restates_and_extends", 0.47, 0.33))  # below the relation threshold: low_confidence
+    item = next(i for i in load_items(jkb.cfg) if i.id == item_id)
+    assert (item.verdict, item.kind, item.open) == ("low_confidence", "review", True)
+    assert run(jkb, "resolve", item_id, "--reaffirm") == 0
+    first, second = lines(jkb)
+    assert second["reason"] == f"reaffirmed: {REASON} (first resolved as distinct on {first['date']} UTC)"
+    assert open_ids(jkb) == [] and run(jkb, "validate") == 0
+
+
+def test_a_second_reaffirm_quotes_the_original_reason_and_date(jkb):
+    item_id = re_raised(jkb)
+    age_the_first_line(jkb, "2026-09-25")
+    composed = f"reaffirmed: {REASON} (first resolved as distinct on 2026-09-25 UTC)"
+    assert run(jkb, "resolve", item_id, "--reaffirm") == 0
+    assert [r["reason"] for r in lines(jkb)] == [REASON, composed]
+
+    jkb.fake.relations[(E1, N3)] = ("restates_and_extends", 0.60, 0.70)
+    assert rewrite(jkb, "F-0002", N2, N3).ok
+    again, = open_ids(jkb)
+    assert run(jkb, "resolve", again, "--reaffirm") == 0
+    assert [r["reason"] for r in lines(jkb)] == [REASON, composed, composed]  # no nesting, the date kept
+    assert open_ids(jkb) == []
+
+
+def test_reaffirm_refuses_a_revision_item(jkb, capsys):
+    jkb.fake.nouls[N] = 0.9
+    assert run(jkb, "put", str(stage(jkb, "F-0001", "drift", N))) == 4
+    item, = load_items(jkb.cfg)
+    capsys.readouterr()
+    assert run(jkb, "resolve", item.id, "--reaffirm") == 1
+    assert capsys.readouterr().err == (
+        f"kblam resolve: {item.id} is a revision item, which has one side, so there is no pair resolution to "
+        f"reaffirm. If F-0001 states a fact directly rather than correcting an earlier claim, run kblam resolve "
+        f"{item.id} --distinct REASON\n")
+    assert not (jkb.root / RESOLUTIONS_NAME).exists() and open_ids(jkb) == [item.id]
+    # D49: the step the message names works
+    assert run(jkb, "resolve", item.id, "--distinct", "it gives the warm-up time as measured") == 0
+    record, = lines(jkb)
+    assert record["kind"] == "not_revision"
+
+
+def test_reaffirm_refuses_a_rejected_item_whose_finding_is_not_installed(jkb, capsys):
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
+    assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", N))) == 4
+    item, = load_items(jkb.cfg)
+    assert (item.kind, item.new_state, item.existing_state) == ("rejected", state(N), state(E1))
+    capsys.readouterr()
+    assert run(jkb, "resolve", item.id, "--reaffirm") == 1
+    assert capsys.readouterr().err == (
+        f"kblam resolve: {item.id} is a rejected item: the put was refused, so the finding it names is not "
+        f"installed and there is nothing to reaffirm. If the two findings state different facts, run kblam "
+        f"resolve {item.id} --distinct REASON; the staged finding then puts through\n")
+    assert not (jkb.root / RESOLUTIONS_NAME).exists() and open_ids(jkb) == [item.id]
+    # D49: the step the message names works
+    assert run(jkb, "resolve", item.id, "--distinct", REASON) == 0
+    assert open_ids(jkb) == []
+
+
+def test_reaffirm_refuses_a_rejected_item_recorded_without_state_hashes(jkb, capsys):
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
+    assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", N))) == 4
+    item, = load_items(jkb.cfg)
+    strip_states(jkb)  # an item written before M6.10, whose finding's version is no longer in the tree
+    capsys.readouterr()
+    assert run(jkb, "resolve", item.id, "--reaffirm") == 1
+    assert capsys.readouterr().err == (
+        f"kblam resolve: {item.id} is a rejected item recorded by an older kblam, without the state hashes a "
+        f"resolution needs, and its finding is no longer staged at that version, so neither --reaffirm nor "
+        f"--distinct can close it yet. Leave it as it is and tell the user\n")
+    assert not (jkb.root / RESOLUTIONS_NAME).exists() and open_ids(jkb) == [item.id]
+    # D49: the message names no command, and the alternative it rules out fails the same way
+    assert run(jkb, "resolve", item.id, "--distinct", REASON) == 1
+    assert f"{item.id} was recorded by an older kblam" in capsys.readouterr().err
+
+
+def test_reaffirm_refuses_a_pair_never_resolved_as_distinct(jkb, capsys):
+    item_id = restated(jkb)
+    capsys.readouterr()
+    assert run(jkb, "resolve", item_id, "--reaffirm") == 1
+    assert capsys.readouterr().err == (
+        f"kblam resolve: {item_id}: F-0002 and F-0001 were never resolved as distinct, so there is no earlier "
+        f"resolution to reaffirm. If they state different facts, run kblam resolve {item_id} --distinct REASON\n")
+    assert not (jkb.root / RESOLUTIONS_NAME).exists() and open_ids(jkb) == [item_id]
+    # D49: the step the message names works
+    assert run(jkb, "resolve", item_id, "--distinct", REASON) == 0
+
+
+def test_resolve_refuses_both_or_neither_of_distinct_and_reaffirm(jkb, capsys):
+    item_id = restated(jkb)
+    capsys.readouterr()
+    assert run(jkb, "resolve", item_id, "--distinct", REASON, "--reaffirm") == 2
+    assert capsys.readouterr().err == "kblam resolve: give --distinct REASON or --reaffirm, not both\n"
+    assert not (jkb.root / RESOLUTIONS_NAME).exists() and open_ids(jkb) == [item_id]
+    assert run(jkb, "resolve", item_id) == 2
+    assert capsys.readouterr().err == (
+        "kblam resolve: give --distinct REASON to say why Jev misread the item, or --reaffirm to re-record the "
+        "pair's earlier distinct resolution\n")
+    assert not (jkb.root / RESOLUTIONS_NAME).exists() and open_ids(jkb) == [item_id]
+
+
+def test_reaffirm_accepts_an_earlier_line_at_the_current_state_hashes(jkb):
+    item_id = restated(jkb)
+    item, = load_items(jkb.cfg)
+    # a crash between the ledger append and the item save leaves the item open at the resolved states
+    resolutions.append(jkb.cfg, resolutions.resolution(
+        resolutions.DISTINCT, [(item.new_id, item.new_state), (item.existing_id, item.existing_state)], REASON))
+    assert run(jkb, "resolve", item_id, "--reaffirm") == 0
+    first, second = lines(jkb)
+    assert (first["reason"], second["reason"]) == (
+        REASON, f"reaffirmed: {REASON} (first resolved as distinct on {first['date']} UTC)")
+    assert open_ids(jkb) == []

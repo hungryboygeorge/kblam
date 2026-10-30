@@ -22,7 +22,7 @@ from kblam.jev import CallInfo, CostBucket, JevClient, JevUnavailable, cost_summ
 from kblam.lock import LockError
 from kblam.recheck import RecheckError, shown
 from kblam.review import (Recorded, ReviewError, audit, check_findings, check_pending, history_lines,
-                          open_items, resolve)
+                          load_items, open_items, resolve, review_item)
 from kblam.review_write import WriteResult
 from kblam.rules import Dependency, dependencies, errors, validate
 from kblam.sources import SourceReader
@@ -258,9 +258,19 @@ def _cmd_put(cfg, args) -> int:
     if result.rejected:
         items = {(i.verdict, i.existing_id): i for i in result.rejected_items}
         ledger, cache = resolutions.load(cfg), {}
+        open_reviews = None
         for verdict in result.check.verdicts:
             item = items.get((verdict.verdict, verdict.existing_id))
-            print(item.describe() if item else f"{verdict.mode} {verdict.describe()}")
+            note = ""
+            if item is None and verdict.mode == "reject":
+                # The refused put recorded nothing over the review item an earlier check raised at this ID, so
+                # name that item: otherwise the agent sees no R-… to send to the adjudicator (SPEC §6.4).
+                if open_reviews is None:
+                    open_reviews = {i.id: i for i in load_items(cfg) if i.open and i.kind == "review"}
+                item = open_reviews.get(review_item(verdict).id)
+                if item is not None:
+                    note = " (raised by an earlier check; the refused put leaves it open)"
+            print(item.describe() + note if item else f"{verdict.mode} {verdict.describe()}")
             if item is not None:
                 for line in history_lines(cfg, item, result.view, ledger, cache):
                     print(f"kblam put:   {line}")
@@ -534,11 +544,18 @@ def _cmd_audit(cfg, args) -> int:
 
 
 def _cmd_resolve(cfg, args) -> int:
-    for item in resolve(cfg, args.id, args.distinct):
+    if args.distinct is not None and args.reaffirm:
+        print("kblam resolve: give --distinct REASON or --reaffirm, not both", file=sys.stderr)
+        return EXIT_USAGE
+    if args.distinct is None and not args.reaffirm:
+        print("kblam resolve: give --distinct REASON to say why Jev misread the item, or --reaffirm to re-record "
+              "the pair's earlier distinct resolution", file=sys.stderr)
+        return EXIT_USAGE
+    for item in resolve(cfg, args.id, args.distinct, reaffirm=args.reaffirm):
         print(f"kblam resolve: closed {item.id} ({item.verdict} {item.new_id}"
               + (f" vs {item.existing_id}" if item.existing_id else "") + f"): {item.close_reason}")
-    print(f"kblam resolve: recorded the resolution in {cfg.resolutions_path.name} (SPEC §6.4); commit it, so "
-          f"every clone of the repository has it")
+    print(f"kblam resolve: recorded the resolution in {cfg.resolutions_path.name}; commit it, so every clone of "
+          f"the repository has it")
     return EXIT_OK
 
 
@@ -1089,9 +1106,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("resolve", help="close a review or rejected item that Jev misread, recording why in "
                                        "kblam.resolutions.jsonl (an adjudicator's command)")
     p.add_argument("id", metavar="R-XXXXXXXX")
-    p.add_argument("--distinct", required=True, metavar="REASON",
+    p.add_argument("--distinct", metavar="REASON",
                    help="why Jev misread the item, for a later reader; its sides are not raised again until a "
-                        "claim or scope changes")
+                        "claim or scope changes; give this or --reaffirm")
+    p.add_argument("--reaffirm", action="store_true",
+                   help="re-record the pair's earlier distinct resolution at the findings' current versions, "
+                        "quoting its reason; for an item Jev raised again after a claim or scope edit that leaves "
+                        "the two facts distinct")
     p.set_defaults(func=_cmd_resolve)
     p = sub.add_parser("rm", help="remove a finding after a merge moved everything it stated into another one "
                                   "(an adjudicator's command); the reason goes in the commit message")

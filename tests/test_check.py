@@ -15,7 +15,7 @@ import pytest
 
 from kblam import cli, jev_prompts, review, writes
 from kblam.check import CheckResult, Similarity, Verdict, parse_policy, scopes_overlap, select_candidates, tokens
-from kblam.config import ConfigError
+from kblam.config import RESOLUTIONS_NAME, ConfigError
 from kblam.jev import JevClient
 from kblam.review import ReviewItem, load_items
 from kblam.store import edit_finding, put
@@ -1090,12 +1090,16 @@ def test_a_refused_put_leaves_the_open_review_item_of_a_finding_still_in_the_tre
 
     assert run(jkb, "put", str(edit_finding(jkb.cfg, "F-0002"))) == 4  # unchanged, so the check refuses it
     out = capsys.readouterr().out.splitlines()
-    assert out[0].startswith("reject same_fact F-0002 vs F-0001 (p 0.93, confidence 0.91): ")
+    assert out[0].startswith(f"review {item_id} same_fact F-0002 vs F-0001 (p 0.93, confidence 0.91): ")
+    assert out[0].endswith(" (raised by an earlier check; the refused put leaves it open)")
     assert not any(line.startswith("rejected R-") for line in out)  # no rejected item was recorded
     assert [(i.id, i.kind, i.status, i.close_reason) for i in load_items(jkb.cfg)] == [
         (item_id, "review", "open", None)]  # one line, still open, never closed as superseded
     assert run(jkb, "validate") == 1
     assert item_id in capsys.readouterr().out  # named, and it still fails
+    # D49: the command the printed line names works from where the agent stands
+    assert run(jkb, "resolve", item_id, "--distinct", "the two findings state different facts") == 0
+    assert open_ids(jkb) == [] and run(jkb, "validate") == 0
 
 
 def test_an_empty_record_keeps_duplicate_closed_lines(kb):
@@ -1174,6 +1178,31 @@ def test_a_re_raised_pair_shows_the_earlier_resolution_and_the_changed_claim(jkb
 
 
 @needs_git
+def test_a_reaffirmed_pair_closes_and_a_later_re_raise_shows_the_reaffirmed_reason(jkb, capsys):
+    resolved_pair_in_git(jkb)
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    jkb.fake.relations[(E1, N2)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(jkb, "put", str(rewrite_claim(jkb, "F-0002", N, N2))) == 0
+    item, = open_ids(jkb)
+    assert run(jkb, "validate") == 1
+    capsys.readouterr()
+
+    assert run(jkb, "resolve", item, "--reaffirm") == 0  # one command: the earlier reason is not retyped
+    assert run(jkb, "validate") == 0
+    record = json.loads((jkb.root / RESOLUTIONS_NAME).read_text(encoding="utf-8").splitlines()[-1])
+    composed = record["reason"]
+    assert composed == f"reaffirmed: {RESOLVED_REASON} (first resolved as distinct on {today} UTC)"
+    assert open_ids(jkb) == []
+
+    later = "Motor output settles at a steady value after ninety seconds of warm-up."
+    jkb.fake.relations[(E1, later)] = ("restates_and_extends", 0.60, 0.70)
+    capsys.readouterr()
+    assert run(jkb, "put", str(rewrite_claim(jkb, "F-0002", N2, later))) == 0
+    assert (f"kblam put:   earlier: F-0002 and F-0001 were resolved as distinct on {today} (UTC): "
+            f"\"{composed}\"") in capsys.readouterr().out
+
+
+@needs_git
 def test_a_resolved_version_never_committed_is_not_in_the_history_of_head(jkb, capsys):
     git(jkb, "init", "-q")
     jkb.add("F-0001", "motor", E1)
@@ -1211,6 +1240,7 @@ def test_a_git_failure_shows_the_unknown_line_and_leaves_the_exit_status(jkb, ca
 @needs_git
 def test_a_knowledge_base_that_is_not_a_git_repository_says_so(jkb, capsys, monkeypatch):
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(jkb.root.parent))  # kb.root is not in a repository
+    monkeypatch.setattr("kblam.gitdir.git_common_dir", lambda start: None)  # git walks past the ceiling
     item_id = restates_item(jkb)
     assert run(jkb, "resolve", item_id, "--distinct", RESOLVED_REASON) == 0
     jkb.fake.relations[(E1, N2)] = ("restates_and_extends", 0.60, 0.70)
