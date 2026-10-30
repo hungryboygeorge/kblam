@@ -175,6 +175,13 @@ the subset of bytes the excerpt is still used for; `rewritten_claim` says the fi
 longer relies on the challenged interpretation. Both need the `reason`, and a use never turns a
 false interpretation into a fact. A reviewer other than the proponent approves it with
 `kblam review decide checked-use-0001 --status approved --by NAME --reason TEXT --expect D`.
+When several excerpts need a use,
+`kblam use review-all source-challenge-0001 --by NAME --proponent NAME` stages one for each excerpt
+no use covers, names or has staged yet. One run gives every staged use the same proponent, so where
+the findings have different authors, run it once per author with `--finding F-0012` (repeatable).
+Each staged use still needs its own honest `disposition` and `reason`, its put and its approval;
+where a finding relies on the challenged reading, edit the finding instead and delete its staged
+use.
 
 Approving is refused unless the use is current once approved: its challenge confirmed with an
 available source, its finding's fingerprint and bytes the bound ones, and the excerpt at its ordinal

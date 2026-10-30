@@ -919,8 +919,8 @@ abandoned staged draft leaves a gap in the numbering. Two clones allocating befo
 commits can still collide; git reports the add/add conflict. Records are never renamed, and settling
 that collision is open (§13).
 
-**Receipts.** `challenge new`, `task new` and `use review` write an allocation receipt,
-`.kblam/review-receipts/<ID>.json`, which kblam never rewrites. It holds the ID, `created`,
+**Receipts.** `challenge new`, `task new`, `use review` and `use review-all` write an allocation
+receipt, `.kblam/review-receipts/<ID>.json`, which kblam never rewrites. It holds the ID, `created`,
 `creator`, `proponent` (claim task and checked use) and the bindings kblam computed: a source
 challenge's source reference and its captured lines; a claim task's `kind`, `finding` and finding
 binding; a checked use's `challenge`, `challenge_bind`, `finding`, finding binding and `citation`.
@@ -963,6 +963,7 @@ copy time. `.kblam/review-receipts/` is kblam's state and is guarded like the re
 | `kblam task new F-… --kind replication\|confirmation --by NAME --proponent NAME` | stage `claim-task-NNNN.yaml` bound to the finding's current fingerprint and file sha256, with blank `question`, `method`, `outcomes`, `controls`, `stop` and `expected_evidence`; write the allocation receipt |
 | `kblam task edit claim-task-…` / `kblam task show claim-task-…` | as for challenges |
 | `kblam use review source-challenge-… F-… <excerpt-ordinal> --by NAME --proponent NAME` | only for a confirmed challenge with an available source, and an excerpt it affects that K10 verifies as text (never binary-exempt or hex): stage `checked-use-NNNN.yaml` bound to the challenge's subject digest, the finding and that excerpt; write the allocation receipt. Anyone may draft a use; its approver is someone other than the proponent. |
+| `kblam use review-all source-challenge-… --by NAME --proponent NAME [--finding F-…]…` | only for a confirmed challenge with an available source: stage, as `use review` would, one `checked-use-NNNN.yaml` with its allocation receipt for each excerpt K14 relates to the challenge by its quoted text (from the challenged version or another one) that no current use covers, no installed open use names and no checked-use file in `.kblam/review-staging/` names, so a second run stages nothing new; print each staged path, each excerpt it skipped and why, and the count of warnings (a line range that only overlaps the assertion, a mention in evidence or prose), which need no use. Every pair passes `use review`'s checks before anything is written, so one failing pair refuses the whole command. One `--proponent` applies to every use a run stages; `--finding` (repeatable) limits the run to those findings, for findings with different authors, and refuses a finding with no affected excerpt. A write that fails part-way says how many were staged; the same command run again stages the rest. |
 | `kblam put <staged source-challenge-/claim-task-/checked-use- file>` | the checks above, then the record, the review index and the registry written together (§5.2.6) |
 | `kblam review decide <ID> --status S --by NAME --reason TEXT --expect D [--evidence PROVENANCE:PATH:LOCATOR]…` | append a decision (§5.2.2) after checking the transition, independence and the kind's closing requirements |
 | `kblam review rebind <ID> --by NAME --reason TEXT --expect D [--evidence PROVENANCE:PATH:LOCATOR]… [--reopen]` | for a claim task or checked use whose status is not `stale`: recompute its bindings from the installed finding (and, for a checked use, from the challenge's current subject digest), then append a decision. With `--reopen` the decision sets `open`. Without it the decision keeps the status, and a closed record passes that status's closing checks again: independence, and for a task its primary evidence, cited again with `--evidence`. A checked use is refused unless its challenge is confirmed with an available source. It keeps its excerpt: the one at `ordinal` if that still has `tag_sha256`, else the only excerpt that has it; if none or several have it, rebind refuses and says to stage a new use. |
@@ -1012,7 +1013,10 @@ A section with no records reads `None.`. Cells are escaped as in the findings in
   finding is edited: the claim narrowed to what the usable remainder supports, or the excerpt
   removed. Where only the raw bytes are used, anyone drafts a use with `use review --proponent
   <the finding's author>` and `put`s it, and a reviewer other than that author approves it with
-  `decide --status approved`.
+  `decide --status approved`. `use review-all` stages a use for every affected excerpt that still
+  needs one in one run, skipping those a current use covers, an open use names or a staged file
+  already holds; each is still filled, put and approved on its own, and a finding that relies on
+  the challenged reading is edited instead.
 - *Editing a finding that has an approved use* is allowed, and makes the use stale (a K14 error
   again). A reviewer rechecks the excerpt in the new revision and runs `review rebind`.
 - *Task.* `task new --proponent`, fill, `put`, do the work into an `evidence/` package; then a
@@ -1546,7 +1550,7 @@ Every command but `init` takes `--root <dir>` to name the repository root (§4).
 | `kblam hook <event>` | entry point for Claude Code hooks (§8) |
 | `kblam init [--update]` | set up the current git repository for kblam (§7.1); `--update` rewrites the files kblam owns to the installed version |
 | `kblam migrate …` | planned, not specified and not built: helpers for splitting an existing document into findings (§11 step 3, §13) |
-| `kblam challenge …`, `kblam task …`, `kblam use review …`, `kblam review …` | source challenges, claim tasks, checked uses, decisions and the review index (§5.2.5) |
+| `kblam challenge …`, `kblam task …`, `kblam use review …`, `kblam use review-all …`, `kblam review …` | source challenges, claim tasks, checked uses, decisions and the review index (§5.2.5) |
 
 Exit status: 0 success, including a `put` whose Jev questions went unanswered (the finding is in,
 with an open unchecked item); 1 refused (validation errors, open review or unchecked items, a
