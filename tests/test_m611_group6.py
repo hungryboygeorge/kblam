@@ -124,7 +124,8 @@ def k14_after_confirmation(kb, source_repo) -> str:
     """What `review decide --status confirmed` prints after its own line when it leaves the K14 error: a
     decision that confirms a challenge lists the findings it newly makes fail K14 (SPEC §5.2.4)."""
     return ("kblam review decide: source-challenge-0001 now affects F-0001; run kblam challenge uses source-challenge-0001 for each "
-            "excerpt and the command that fixes it\n" + k14_line(kb, source_repo) + "\n"
+            "excerpt and the command that fixes it, or kblam use review-all source-challenge-0001 --by NAME "
+            "--proponent NAME to stage a use for each excerpt that still needs one\n" + k14_line(kb, source_repo) + "\n"
             "kblam review decide: done, but kblam validate still fails (1 error(s) listed above, owned by "
             "other findings or records)\n")
 

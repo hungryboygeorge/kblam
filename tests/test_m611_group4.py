@@ -316,7 +316,8 @@ def confirmed_challenge(kb, source_repo, *, affects: str | None = None) -> str:
     if affects is not None:
         lines += [
             f"kblam review decide: source-challenge-0001 now affects {affects}; run kblam challenge uses source-challenge-0001 "
-            f"for each excerpt and the command that fixes it",
+            f"for each excerpt and the command that fixes it, or kblam use review-all source-challenge-0001 "
+            f"--by NAME --proponent NAME to stage a use for each excerpt that still needs one",
             f"K14 {FINDING_PATH}:{excerpt_line(kb.root / FINDING_PATH)}: "
             f"{same_bytes_message(source_repo)}",
             "kblam review decide: done, but kblam validate still fails (1 error(s) listed above, "

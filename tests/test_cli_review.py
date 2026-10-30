@@ -26,7 +26,7 @@ from kblam.view import load_view
 
 from test_concurrency import hold_lock, set_lock_config
 from test_k14 import CLAIM, LINE3, REVIEW, TRACE, add_finding, put as install_record, quoted, sc, use
-from test_review_stage import ct
+from test_review_stage import batch_scene, ct
 from test_store import CLAIM_A, fill as fill_finding
 
 TODAY = datetime.date(2026, 9, 28)
@@ -286,6 +286,101 @@ def test_use_review_refuses_a_challenge_that_is_not_confirmed(kb, source_repo, c
     assert capsys.readouterr().err == \
         ("kblam use review: source-challenge-0001 is open; only a confirmed challenge can be used (kblam review decide "
          "source-challenge-0001 --status confirmed --by NAME --reason TEXT --expect D)\n")
+
+
+def test_use_review_all_stages_each_uncovered_excerpt_and_prints_the_next_steps(kb, source_repo, capsys):
+    handmade = batch_scene(kb, source_repo)
+    accept_tree(kb, capsys)
+    assert run(kb, "use", "review-all", "source-challenge-0001", "--by", "reviewer-a",
+               "--proponent", "researcher-a") == 0
+    first = kb.root / STAGING / "checked-use-0004.yaml"
+    second = kb.root / STAGING / "checked-use-0005.yaml"
+    assert capsys.readouterr().out == (
+        "kblam use review-all: staged 2 checked use(s) for source-challenge-0001, one for each excerpt "
+        "it affects that no use covers or names yet:\n"
+        f"  {first}  F-0001 excerpt 1 (quotes the challenged version)\n"
+        f"  {second}  F-0002 excerpt 1 (quotes the challenged version)\n"
+        "kblam use review-all: already handled, nothing staged for:\n"
+        "  F-0003 excerpt 1: covered by checked-use-0001, which is approved and current\n"
+        "  F-0004 excerpt 1: checked-use-0002 names it and is open; an agent other than its proponent "
+        "(researcher-a) approves it: kblam review list --open prints its digest D, then kblam review "
+        "decide checked-use-0002 --status approved --by NAME --reason TEXT --expect D\n"
+        f"  F-0005 excerpt 1: already staged at {handmade}; fill it and put it as below\n"
+        "kblam use review-all: 3 warning(s) for source-challenge-0001 need no use (a line range that "
+        "only overlaps the challenged lines, or a mention in evidence or prose); kblam challenge uses "
+        "source-challenge-0001 lists them.\n"
+        "Next, for each staged file: if the finding no longer needs the excerpt, or relies on the "
+        "challenged reading, edit the finding instead (kblam edit F-NNNN) and delete the staged file. "
+        "Otherwise fill its disposition (unaffected_raw_bytes: the excerpt is still used only for the "
+        "bytes it prints; rewritten_claim: the claim no longer relies on the challenged reading) and its "
+        "reason, then put it: kblam put <path>. Then an agent other than the proponent approves each "
+        "one: kblam review list --open prints its digest D, then kblam review decide checked-use-NNNN "
+        "--status approved --by NAME --reason TEXT --expect D.\n")
+    assert [path.is_file() for path in (first, second)] == [True, True]
+
+
+def test_use_review_all_again_stages_nothing_and_lists_the_pairs_already_staged(kb, source_repo, capsys):
+    batch_scene(kb, source_repo)
+    accept_tree(kb, capsys)
+    assert run(kb, "use", "review-all", "source-challenge-0001", "--by", "reviewer-a",
+               "--proponent", "researcher-a") == 0
+    capsys.readouterr()
+    assert run(kb, "use", "review-all", "source-challenge-0001", "--by", "reviewer-a",
+               "--proponent", "researcher-a") == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == ("kblam use review-all: nothing staged for source-challenge-0001: every excerpt "
+                        "it affects is covered, named by an open use or already staged.")
+    assert lines[1] == "kblam use review-all: already handled, nothing staged for:"
+    assert [line.split(":")[0] for line in lines[2:7]] == [
+        "  F-0003 excerpt 1", "  F-0004 excerpt 1", "  F-0001 excerpt 1", "  F-0002 excerpt 1",
+        "  F-0005 excerpt 1"]
+    assert lines[7].startswith("kblam use review-all: 3 warning(s) for source-challenge-0001 need no use")
+    assert lines[8].startswith("Next, for each staged file: ")
+
+
+def test_use_review_all_with_repeated_finding_flags_restricts_the_run(kb, source_repo, capsys):
+    batch_scene(kb, source_repo)
+    accept_tree(kb, capsys)
+    assert run(kb, "use", "review-all", "source-challenge-0001", "--by", "reviewer-a",
+               "--proponent", "researcher-a", "--finding", "F-0001", "--finding", "F-0002") == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == (
+        "kblam use review-all: staged 2 checked use(s) for source-challenge-0001, one for each excerpt "
+        "it affects that no use covers or names yet:")
+    assert f"  {kb.root / STAGING / 'checked-use-0004.yaml'}  F-0001 excerpt 1 " in out
+    assert "F-0003 excerpt 1" not in out
+    assert run(kb, "use", "review-all", "source-challenge-0001", "--by", "reviewer-a",
+               "--proponent", "researcher-a", "--finding", "F-0009") == 1
+    assert capsys.readouterr().err == (
+        "kblam use review-all: F-0009 has no excerpt source-challenge-0001 affects; kblam challenge "
+        "uses source-challenge-0001 lists what it affects\n")
+
+
+def test_the_steps_use_review_all_prints_clear_k14(kb, source_repo, capsys):
+    """D49: fill and put each staged file, take each digest from `review list --open`, approve with a
+    `--by` other than the proponent, run the open row's step too, and `validate` then exits 0."""
+    handmade = batch_scene(kb, source_repo)
+    accept_tree(kb, capsys)
+    assert run(kb, "use", "review-all", "source-challenge-0001", "--by", "reviewer-a",
+               "--proponent", "researcher-a") == 0
+    capsys.readouterr()
+    for path in (handmade, kb.root / STAGING / "checked-use-0004.yaml",
+                 kb.root / STAGING / "checked-use-0005.yaml"):
+        fill(path, **cu_fields())
+        assert run(kb, "put", str(path)) == 0
+        capsys.readouterr()
+    assert run(kb, "review", "list", "--open") == 0
+    digests = {line.split()[0]: line.split()[3]
+               for line in capsys.readouterr().out.splitlines()}
+    for use_id in ("checked-use-0002", "checked-use-0003", "checked-use-0004", "checked-use-0005"):
+        assert run(kb, "review", "decide", use_id, "--status", "approved", "--by", "reviewer-b",
+                   "--reason", "the excerpt is used only for the printed bytes",
+                   "--expect", digests[use_id]) == 0
+        capsys.readouterr()
+    assert run(kb, "validate") == 0
+    text = capsys.readouterr().out
+    assert "challenges this quoted assertion" not in text     # every affected excerpt is covered now
+    assert "K14 warning" in text                              # the range and evidence warnings stay warnings
 
 
 # --- review index and review list -----------------------------------------------------------------
@@ -738,7 +833,8 @@ def test_the_full_cli_round_trip(kb, source_repo, capsys):
     assert f"kblam review decide: source-challenge-0001 is now confirmed " \
            f"(subject digest {digest_of(kb, 'source-challenge-0001')[:12]})\n" in text
     assert "kblam review decide: source-challenge-0001 now affects F-0001; run kblam challenge uses source-challenge-0001 for each " \
-           "excerpt and the command that fixes it\n" in text
+           "excerpt and the command that fixes it, or kblam use review-all source-challenge-0001 --by NAME " \
+           "--proponent NAME to stage a use for each excerpt that still needs one\n" in text
     assert text.endswith("kblam review decide: done, but kblam validate still fails (1 error(s) listed "
                          "above, owned by other findings or records)\n")
 

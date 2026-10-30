@@ -24,7 +24,7 @@ from kblam.store import StoreError
 from kblam.view import load_view
 
 from test_k14 import (CLAIM, LINE3, NEW_TEXT, REVIEW, TRACE, add_finding, deciding,
-                      put as install_record, scene, sc, use)
+                      put as install_record, quoted, scene, sc, use)
 
 TODAY = datetime.date(2026, 9, 28)
 SC_DIR = f"{REVIEW}/{records.KINDS['source-challenge']}"
@@ -365,7 +365,8 @@ def test_rev_refuses_a_directory_in_the_working_tree(kb, source_repo):
     (kb.root / TRACE).unlink()
     (kb.root / TRACE).mkdir()
     message = (f"{TRACE} is a directory in the working tree, so a challenge on the file it was at HEAD "
-               f"could not be installed; challenge the file that holds the assertion")
+               f"could not be installed; challenge the file that holds the assertion; if no file holds "
+               f"it now, leave it as it is and tell the user")
     with pytest.raises(StoreError) as exc:
         review_stage.challenge_new(kb.cfg, TRACE, (2, 2), "researcher-a", rev="HEAD")
     assert str(exc.value) == message
@@ -475,7 +476,7 @@ def test_rev_refuses_a_name_that_is_no_commit(kb, source_repo):
 
 
 def test_rev_refuses_head_in_a_repository_with_no_commits_and_its_step_succeeds(kb, source_repo):
-    """The printed step spends one commit to list the refs, so it succeeds with no refs at all."""
+    """The printed step lists every ref (--all), which succeeds with no refs at all."""
     repo = SourceRepo(kb.root, "resources/empty").init_by_git()
     path = repo.kb_path("notes/missing.md")
     message = (f"HEAD names no commit in resources/empty, the Git repository that holds {path}; list "
@@ -538,7 +539,8 @@ def test_rev_refuses_a_directory_at_the_commit(kb, source_repo):
     shutil.rmtree(source_repo.root / "notes/folder")
     path = source_repo.kb_path("notes/folder")
     message = (f"{path} is not a file at {commit} (commit {commit[:12]}): Git records a directory, a "
-               f"symlink or a submodule there; challenge the file that holds the assertion")
+               f"symlink or a submodule there; challenge the file that holds the assertion; if no file "
+               f"holds it now, leave it as it is and tell the user")
     with pytest.raises(StoreError) as exc:
         review_stage.challenge_new(kb.cfg, path, (1, 1), "researcher-a", rev=commit)
     assert str(exc.value) == message
@@ -555,7 +557,8 @@ def test_rev_refuses_a_symlink_at_the_commit(kb, source_repo):
     source_repo.git("commit", "-q", "-m", "symlink")
     commit = source_repo.head()
     message = (f"{TRACE} is not a file at {commit} (commit {commit[:12]}): Git records a directory, a "
-               f"symlink or a submodule there; challenge the file that holds the assertion")
+               f"symlink or a submodule there; challenge the file that holds the assertion; if no file "
+               f"holds it now, leave it as it is and tell the user")
     with pytest.raises(StoreError) as exc:
         review_stage.challenge_new(kb.cfg, TRACE, (1, 1), "researcher-a", rev=commit)
     assert str(exc.value) == message
@@ -760,10 +763,32 @@ def test_use_review_refuses_each_precondition_with_its_own_message(kb, source_re
 
 @pytest.mark.parametrize("status", ["open", "rejected", "stale"])
 def test_use_review_needs_a_confirmed_challenge(kb, source_repo, status):
-    installed(kb, "source-challenge", sc(source_repo, status))
+    """The refusal for a challenge that is not confirmed, and the step it prints (D49): an open one is
+    confirmed; a rejected or stale one is reopened and then confirmed, the only route back from those
+    (decisions.transition_problem)."""
+    data = sc(source_repo, status)
+    installed(kb, "source-challenge", data)
     add_finding(kb, "3", LINE3)
-    with pytest.raises(StoreError, match=rf"source-challenge-0001 is {status}; only a confirmed challenge can be used"):
+    digest = subject_digest("source-challenge", data)
+    if status == "open":
+        message = ("source-challenge-0001 is open; only a confirmed challenge can be used (kblam review "
+                   "decide source-challenge-0001 --status confirmed --by NAME --reason TEXT --expect D)")
+    else:
+        message = (f"source-challenge-0001 is {status}; only a confirmed challenge can be used, and a "
+                   f"{status} challenge cannot be confirmed directly. If it should be judged again, "
+                   f"reopen it (kblam review decide source-challenge-0001 --status open --by NAME "
+                   f"--reason TEXT --expect D), then confirm it; otherwise no use is needed")
+    with pytest.raises(StoreError) as exc:
         review_stage.use_review(kb.cfg, "source-challenge-0001", "F-0001", 1, "reviewer-b", "researcher-a")
+    assert str(exc.value) == message
+
+    def decide(set_status: str) -> int:
+        return cli.main(["--root", str(kb.root), "review", "decide", "source-challenge-0001", "--status",
+                         set_status, "--by", "reviewer-b", "--reason", "judged it again", "--expect", digest])
+
+    if status != "open":                            # the step the message prints, run in that state
+        assert decide("open") == 0
+    assert decide("confirmed") == 0
 
 
 def test_use_review_needs_an_available_source(kb, source_repo):
@@ -814,6 +839,247 @@ def test_use_review_refuses_an_excerpt_the_challenge_does_not_affect(kb, source_
     add_finding(kb, "2", LINE2)                     # beside the assertion, not affected by it
     with pytest.raises(StoreError, match=rf"source-challenge-0001 does not affect excerpt 1 of F-0001 \({TRACE}:2-2\)"):
         review_stage.use_review(kb.cfg, "source-challenge-0001", "F-0001", 1, "reviewer-b", "researcher-a")
+
+
+# --- use review-all -----------------------------------------------------------------------------
+
+
+def batch_scene(kb, source_repo):
+    """The scene the batch tests share: one confirmed challenge on line 3 of the trace and seven
+    findings — F-0001 and F-0002 affected and uncovered; F-0003 covered by an approved use; F-0004 named
+    by an open use; F-0005 already staged by `use review`; F-0006 a range-only overlap; F-0007 an
+    evidence and prose mention. Every finding has its own claim, so K9 does not read them as duplicates.
+    Returns the hand-staged path of F-0005's use (checked-use-0003)."""
+    installed(kb, "source-challenge", sc(source_repo))
+    claims = {
+        "F-0001": "The two sensor curve types agree to about 0.1% on line 0.",
+        "F-0002": "The capture device records twelve-bit samples at the documented rate.",
+        "F-0003": "Firmware version three stores calibration constants in a writable block.",
+        "F-0004": "The exchange protocol sends three command bytes before the payload.",
+        "F-0005": "The preheat window lasts four hundred milliseconds after power-on.",
+        "F-0006": "Transfers split the payload into frames of sixty-four bytes.",
+    }
+    for finding_id, claim in claims.items():
+        if finding_id == "F-0006":                   # a range overlap: cited lines 2-3, quoting line 2
+            body = quoted(f"{TRACE}:2-3", LINE2)
+        else:
+            body = quoted(f"{TRACE}:3", LINE3)
+        kb.add(finding_id, "ratio", claim, body=body)
+    kb.add("F-0007", "ratio", "The driver logs one status word for every completed transfer.",
+           body=f"See {TRACE} for the trace.", evidence=f"[{TRACE}]")
+    installed(kb, "checked-use", use(kb, fid="F-0003", rec_id="checked-use-0001"))
+    installed(kb, "checked-use", use(kb, status="open", fid="F-0004", rec_id="checked-use-0002"))
+    return review_stage.use_review(kb.cfg, "source-challenge-0001", "F-0005", 1, "reviewer-a",
+                                   "researcher-a")
+
+
+def test_use_review_all_stages_every_excerpt_no_use_covers(kb, source_repo):
+    installed(kb, "source-challenge", sc(source_repo))
+    add_finding(kb, "3", LINE3, fid="F-0001")
+    add_finding(kb, "3", LINE3, fid="F-0002")
+    batch = review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a")
+    assert [row.path for row in batch.staged] == [kb.root / STAGING / "checked-use-0001.yaml",
+                                                  kb.root / STAGING / "checked-use-0002.yaml"]
+    assert [(row.finding, row.ordinal, row.relation) for row in batch.staged] == [
+        ("F-0001", 1, "same"), ("F-0002", 1, "same")]
+    assert (batch.covered, batch.open, batch.staged_already, batch.warnings) == ((), (), (), 0)
+    for row in batch.staged:
+        data = staged(row.path)
+        assert (data["id"], data["status"], data["disposition"], data["reason"]) == (
+            row.path.stem, "open", "", "")
+        assert receipt(kb, f"{row.path.stem}.json")["id"] == row.path.stem
+
+
+def test_use_review_all_stages_what_use_review_stages_for_one_pair(kb, source_repo):
+    installed(kb, "source-challenge", sc(source_repo))
+    add_finding(kb, "3", LINE3, fid="F-0001")
+    add_finding(kb, "3", LINE3, fid="F-0002")
+    batch = review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a",
+                                        findings=("F-0001",))
+    single = review_stage.use_review(kb.cfg, "source-challenge-0001", "F-0001", 1, "reviewer-a",
+                                     "researcher-a")
+    from_batch, from_single = staged(batch.staged[0].path), staged(single)
+    for data in (from_batch, from_single):
+        data.pop("id")
+        data.pop("created")
+    assert from_batch == from_single
+
+
+def test_use_review_all_stages_an_excerpt_quoting_another_version(kb, source_repo):
+    installed(kb, "source-challenge", sc(source_repo))
+    source_repo.write(TRACE_PATH, NEW_TEXT)          # the working file is now another version
+    add_finding(kb, "4", LINE3)                      # quotes the same text at the new line
+    batch = review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a")
+    assert [(row.finding, row.ordinal, row.relation) for row in batch.staged] == [("F-0001", 1, "other")]
+    assert review_stage.format_use_batch(batch, "source-challenge-0001").splitlines()[1] == (
+        f"  {batch.staged[0].path}  F-0001 excerpt 1 "
+        f"(quotes its text from another version of the source)")
+
+
+def test_use_review_all_classifies_every_relation(kb, source_repo):
+    handmade = batch_scene(kb, source_repo)
+    batch = review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a")
+    assert [(row.finding, row.ordinal, row.relation) for row in batch.staged] == [
+        ("F-0001", 1, "same"), ("F-0002", 1, "same")]
+    assert [row.path.name for row in batch.staged] == ["checked-use-0004.yaml", "checked-use-0005.yaml"]
+    assert batch.covered == (review_stage.HandledUse("F-0003", 1, use="checked-use-0001"),)
+    assert batch.open == (review_stage.HandledUse("F-0004", 1, use="checked-use-0002",
+                                                  proponent="researcher-a"),)
+    assert batch.staged_already == (review_stage.HandledUse("F-0005", 1, path=handmade),)
+    assert batch.warnings == 3                       # one range overlap and the evidence and prose mentions
+
+
+def test_use_review_all_lists_covered_open_and_staged_rows_on_a_second_run(kb, source_repo):
+    handmade = batch_scene(kb, source_repo)
+    first = review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a")
+    batch = review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a")
+    assert batch.staged == ()
+    text = review_stage.format_use_batch(batch, "source-challenge-0001")
+    assert text.splitlines()[:7] == [
+        "kblam use review-all: nothing staged for source-challenge-0001: every excerpt it affects is "
+        "covered, named by an open use or already staged.",
+        "kblam use review-all: already handled, nothing staged for:",
+        "  F-0003 excerpt 1: covered by checked-use-0001, which is approved and current",
+        "  F-0004 excerpt 1: checked-use-0002 names it and is open; an agent other than its proponent "
+        "(researcher-a) approves it: kblam review list --open prints its digest D, then kblam review "
+        "decide checked-use-0002 --status approved --by NAME --reason TEXT --expect D",
+        f"  F-0001 excerpt 1: already staged at {first.staged[0].path}; fill it and put it as below",
+        f"  F-0002 excerpt 1: already staged at {first.staged[1].path}; fill it and put it as below",
+        f"  F-0005 excerpt 1: already staged at {handmade}; fill it and put it as below",
+    ]
+    assert text.splitlines()[7].startswith(
+        "kblam use review-all: 3 warning(s) for source-challenge-0001 need no use")
+    assert text.splitlines()[8].startswith("Next, for each staged file: ")
+
+
+def test_use_review_all_restricts_to_the_named_findings(kb, source_repo):
+    installed(kb, "source-challenge", sc(source_repo))
+    add_finding(kb, "3", LINE3, fid="F-0001")
+    add_finding(kb, "3", LINE3, fid="F-0002")
+    batch = review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a",
+                                        findings=("F-0002",))
+    assert [(row.finding, row.ordinal) for row in batch.staged] == [("F-0002", 1)]
+    assert batch.staged[0].path == kb.root / STAGING / "checked-use-0001.yaml"
+    assert batch.warnings == 0
+
+
+def test_use_review_all_refuses_a_named_finding_with_no_excerpt_relation(kb, source_repo):
+    installed(kb, "source-challenge", sc(source_repo))
+    add_finding(kb, "3", LINE3, fid="F-0001")
+    kb.add("F-0003", "ratio", CLAIM)                 # prose, but no verbatim excerpt
+    for finding_id in ("F-0003", "F-0009"):
+        message = (f"{finding_id} has no excerpt source-challenge-0001 affects; kblam challenge uses "
+                   f"source-challenge-0001 lists what it affects")
+        with pytest.raises(StoreError) as exc:
+            review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a",
+                                        findings=(finding_id,))
+        assert str(exc.value) == message
+    assert not (kb.root / STAGING).exists()
+
+
+def test_use_review_all_accepts_a_named_finding_whose_only_relation_is_a_warning(kb, source_repo):
+    """A range overlap is an excerpt relation, so naming that finding is not the R2 refusal; it is a
+    warning and stages nothing."""
+    installed(kb, "source-challenge", sc(source_repo))
+    add_finding(kb, "2-3", LINE2)
+    batch = review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a",
+                                        findings=("F-0001",))
+    assert (batch.staged, batch.warnings) == ((), 1)
+    assert review_stage.format_use_batch(batch, "source-challenge-0001") == (
+        "kblam use review-all: source-challenge-0001 affects no finding excerpt that needs a use; "
+        "nothing staged.\n"
+        "kblam use review-all: 1 warning(s) for source-challenge-0001 need no use (a line range that "
+        "only overlaps the challenged lines, or a mention in evidence or prose); kblam challenge uses "
+        "source-challenge-0001 lists them.\n")
+
+
+def test_use_review_all_refuses_every_precondition_before_writing_anything(kb, source_repo):
+    installed(kb, "source-challenge", sc(source_repo))
+    add_finding(kb, "3", LINE3)                      # F-0001 twice: the second pair's check fails
+    kb.write("findings/other/F-0001-twin.md", kb.root.joinpath(
+        "findings/calibration/F-0001-ratio.md").read_text(encoding="utf-8"))
+    with pytest.raises(StoreError) as exc:
+        review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a")
+    assert str(exc.value) == "F-0001 is the ID of 2 findings in findings/; run kblam validate"
+    assert not (kb.root / STAGING).exists()
+    assert not (kb.root / RECEIPTS).exists()
+
+
+def test_use_review_all_needs_a_confirmed_challenge(kb, source_repo):
+    data = sc(source_repo, "rejected")
+    installed(kb, "source-challenge", data)
+    add_finding(kb, "3", LINE3)
+    with pytest.raises(StoreError) as exc:
+        review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a")
+    assert str(exc.value) == (
+        "source-challenge-0001 is rejected; only a confirmed challenge can be used, and a rejected "
+        "challenge cannot be confirmed directly. If it should be judged again, reopen it (kblam review "
+        "decide source-challenge-0001 --status open --by NAME --reason TEXT --expect D), then confirm "
+        "it; otherwise no use is needed")
+
+
+def test_an_interrupted_use_review_all_names_what_it_staged_and_the_rest(kb, source_repo, monkeypatch):
+    installed(kb, "source-challenge", sc(source_repo))
+    add_finding(kb, "3", LINE3, fid="F-0001")
+    add_finding(kb, "3", LINE3, fid="F-0002")
+    real = review_stage._stage
+    calls = []
+
+    def failing(cfg, kind, rec_id, data):
+        calls.append(rec_id)
+        if len(calls) == 2:
+            raise OSError(28, "No space left on device")
+        return real(cfg, kind, rec_id, data)
+
+    monkeypatch.setattr(review_stage, "_stage", failing)
+    with pytest.raises(StoreError) as exc:
+        review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a")
+    path = kb.root / STAGING / "checked-use-0002.yaml"
+    assert str(exc.value) == (
+        f"staged 1 of 2 checked uses for source-challenge-0001, then could not write {path} (No space "
+        f"left on device); the staged ones are complete drafts: run kblam use review-all "
+        f"source-challenge-0001 again with the same options to stage the rest (it skips the ones "
+        f"already staged)")
+    assert (path.parent / "checked-use-0001.yaml").is_file()
+    assert (kb.root / RECEIPTS / "checked-use-0001.json").is_file()
+    assert not path.exists()
+    assert not (kb.root / RECEIPTS / "checked-use-0002.json").exists()
+
+    # D49: the printed step, run in that state, stages only the rest.
+    assert cli.main(["--root", str(kb.root), "use", "review-all", "source-challenge-0001", "--by",
+                     "reviewer-a", "--proponent", "researcher-a"]) == 0
+    assert path.is_file()
+    assert (kb.root / RECEIPTS / "checked-use-0002.json").is_file()
+
+
+def test_an_open_use_with_no_proponent_drops_the_parenthetical():
+    batch = review_stage.UseBatch(open=(review_stage.HandledUse("F-0001", 1, use="checked-use-0009"),))
+    text = review_stage.format_use_batch(batch, "source-challenge-0001")
+    assert ("  F-0001 excerpt 1: checked-use-0009 names it and is open; an agent other than its "
+            "proponent approves it: kblam review list --open prints its digest D, then kblam review "
+            "decide checked-use-0009 --status approved --by NAME --reason TEXT --expect D") in text
+
+
+def test_use_review_all_says_when_nothing_needs_a_use(kb, source_repo):
+    installed(kb, "source-challenge", sc(source_repo))
+    batch = review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a")
+    assert (batch.staged, batch.covered, batch.open, batch.staged_already, batch.warnings) == (
+        (), (), (), (), 0)
+    assert review_stage.format_use_batch(batch, "source-challenge-0001") == (
+        "kblam use review-all: source-challenge-0001 affects no finding excerpt that needs a use; "
+        "nothing staged.\n")
+
+
+def test_use_review_all_says_when_every_excerpt_is_already_handled(kb, source_repo):
+    installed(kb, "source-challenge", sc(source_repo))
+    add_finding(kb, "3", LINE3)
+    installed(kb, "checked-use", use(kb))
+    batch = review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-a", "researcher-a")
+    assert review_stage.format_use_batch(batch, "source-challenge-0001") == (
+        "kblam use review-all: nothing staged for source-challenge-0001: every excerpt it affects is "
+        "covered, named by an open use or already staged.\n"
+        "kblam use review-all: already handled, nothing staged for:\n"
+        "  F-0001 excerpt 1: covered by checked-use-0001, which is approved and current\n")
 
 
 # --- challenge uses -----------------------------------------------------------------------------
@@ -1123,3 +1389,16 @@ def test_use_review_names_the_command_to_run_again_after_a_damaged_challenge(kb,
     (kb.root / path).write_bytes(sound)                    # the fix its line names, run
     staged = review_stage.use_review(kb.cfg, "source-challenge-0001", "F-0001", 1, "reviewer-b", "researcher-a")
     assert staged == kb.root / STAGING / "checked-use-0001.yaml"    # the command it says to run again, run
+
+
+# --- printed shell words ------------------------------------------------------------------------
+
+
+def test_shell_word_quotes_a_word_that_starts_with_a_tilde_or_an_at():
+    """A leading `~` would expand to a home path and `@` starts a glob qualifier in some shells, so a
+    printed command quotes such a word even though both characters are safe inside one."""
+    assert review_stage._shell_word("notes/trace.md") == "notes/trace.md"
+    assert review_stage._shell_word("notes/~draft.md") == "notes/~draft.md"
+    assert review_stage._shell_word("~notes.md") == "'~notes.md'"
+    assert review_stage._shell_word("@notes.md") == "'@notes.md'"
+    assert review_stage._shell_word("notes/it's.md") == "'notes/it'\\''s.md'"

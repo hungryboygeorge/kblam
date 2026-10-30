@@ -89,7 +89,8 @@ def u23k_confirm(kb, source_repo, *, issues="", affected=False):
     text += f"kblam review decide: source-challenge-0001 is now confirmed (subject digest {digest[:12]})\n"
     if affected:
         text += ("kblam review decide: source-challenge-0001 now affects F-0001; run kblam challenge uses source-challenge-0001 "
-                 "for each excerpt and the command that fixes it\n")
+                 "for each excerpt and the command that fixes it, or kblam use review-all source-challenge-0001 "
+                 "--by NAME --proponent NAME to stage a use for each excerpt that still needs one\n")
     if affected:
         text += issues
     if affected:

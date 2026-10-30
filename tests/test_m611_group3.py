@@ -222,7 +222,8 @@ def test_a_finding_quoting_the_assertion_of_a_confirmed_challenge_is_one_k14_err
            f"kblam review decide: source-challenge-0001 is now confirmed (subject digest "
            f"{m.expect(kb, 'source-challenge-0001')[:12]})",
            "kblam review decide: source-challenge-0001 now affects F-0001; run kblam challenge uses source-challenge-0001 for "
-           "each excerpt and the command that fixes it",
+           "each excerpt and the command that fixes it, or kblam use review-all source-challenge-0001 --by NAME "
+           "--proponent NAME to stage a use for each excerpt that still needs one",
            error,
            done_but("review decide", 1))
 
@@ -251,7 +252,8 @@ def test_a_line_ending_rewrite_of_the_source_keeps_the_same_bytes_relation(kb, s
            f"kblam review decide: source-challenge-0001 is now confirmed (subject digest "
            f"{m.expect(kb, 'source-challenge-0001')[:12]})",
            "kblam review decide: source-challenge-0001 now affects F-0001; run kblam challenge uses source-challenge-0001 for "
-           "each excerpt and the command that fixes it",
+           "each excerpt and the command that fixes it, or kblam use review-all source-challenge-0001 --by NAME "
+           "--proponent NAME to stage a use for each excerpt that still needs one",
            error,
            done_but("review decide", 1))
 
@@ -289,7 +291,8 @@ def test_a_current_approved_use_covers_the_excerpt_and_the_validation_is_clean(k
            f"kblam review decide: source-challenge-0001 is now confirmed (subject digest "
            f"{m.expect(kb, 'source-challenge-0001')[:12]})",
            "kblam review decide: source-challenge-0001 now affects F-0001; run kblam challenge uses source-challenge-0001 for "
-           "each excerpt and the command that fixes it",
+           "each excerpt and the command that fixes it, or kblam use review-all source-challenge-0001 --by NAME "
+           "--proponent NAME to stage a use for each excerpt that still needs one",
            error,
            done_but("review decide", 1))
 
@@ -334,7 +337,8 @@ def test_only_the_second_of_two_matches_in_the_cited_range_intersects_the_assert
            f"kblam review decide: source-challenge-0001 is now confirmed (subject digest "
            f"{m.expect(kb, 'source-challenge-0001')[:12]})",
            "kblam review decide: source-challenge-0001 now affects F-0001; run kblam challenge uses source-challenge-0001 for "
-           "each excerpt and the command that fixes it",
+           "each excerpt and the command that fixes it, or kblam use review-all source-challenge-0001 --by NAME "
+           "--proponent NAME to stage a use for each excerpt that still needs one",
            error, done_but("review decide", 1))
 
     run = command(kb, source_repo, set(), "validate")
@@ -601,7 +605,8 @@ def test_two_identical_tag_and_block_copies_are_separate_uses_by_ordinal(kb, sou
            f"kblam review decide: source-challenge-0001 is now confirmed (subject digest "
            f"{m.expect(kb, 'source-challenge-0001')[:12]})",
            "kblam review decide: source-challenge-0001 now affects F-0001; run kblam challenge uses source-challenge-0001 for "
-           "each excerpt and the command that fixes it",
+           "each excerpt and the command that fixes it, or kblam use review-all source-challenge-0001 --by NAME "
+           "--proponent NAME to stage a use for each excerpt that still needs one",
            first_error, second_error, done_but("review decide", 2))
 
     run = command(kb, source_repo, set(), "validate")

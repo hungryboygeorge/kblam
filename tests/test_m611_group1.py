@@ -388,7 +388,8 @@ def test_only_the_occurrence_inside_the_lines_is_the_assertion(kb, source_repo):
                       f"kblam review decide: {sc} is now confirmed (subject digest "
                       f"{m.expect(kb, sc)[:12]})\n"
                       f"kblam review decide: {sc} now affects F-0002; run kblam challenge uses {sc} for "
-                      f"each excerpt and the command that fixes it\n"
+                      f"each excerpt and the command that fixes it, or kblam use review-all {sc} --by "
+                      f"NAME --proponent NAME to stage a use for each excerpt that still needs one\n"
                       f"{_k14_same_bytes(sc, 'F-0002', blob)}\n"
                       f"kblam review decide: done, but kblam validate still fails (1 error(s) listed "
                       f"above, owned by other findings or records)\n")

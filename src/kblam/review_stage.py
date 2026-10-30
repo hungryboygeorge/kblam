@@ -1,5 +1,6 @@
 """Staging and reading review records (SPEC §5.2.5): `challenge new/edit/show/uses`, `task
-new/edit/show`, `use review` and `review list`. Library functions only; cli.py maps them to commands.
+new/edit/show`, `use review/review-all` and `review list`. Library functions only; cli.py maps them to
+commands.
 
 Staging writes only `.kblam/review-staging/<ID>.yaml` and receipts under `.kblam/review-receipts/`
 (receipts.py); it never touches the review root, the registry or tree.hash. Everything that installs
@@ -131,7 +132,8 @@ def challenge_new(cfg: Config, source_path: str, lines: tuple[int, int], by: str
             if target.is_dir():
                 raise StoreError(f"{source_path} is a directory in the working tree, so a challenge on "
                                  f"the file it was at {rev} could not be installed; challenge the file "
-                                 f"that holds the assertion")
+                                 f"that holds the assertion; if no file holds it now, leave it as it is "
+                                 f"and tell the user")
             found = gitpin.blob_at_rev(cfg, target, rev)
             refusal = _rev_refusal(source_path, rev, found, target.is_file())
             if refusal is not None:
@@ -345,60 +347,199 @@ def use_review(cfg: Config, challenge_id: str, finding_id: str, ordinal: int, by
     with writes.locked(cfg, "use review", mutating=False):
         view = load_view(cfg)
         reader = SourceReader(cfg, view)
-        rec = _installed(cfg, "source-challenge", challenge_id,
-                         retry=f"kblam use review {challenge_id} {finding_id} {ordinal} --by {by} "
-                               f"--proponent {proponent}")
-        info = k13.challenge_info(view, reader, rec)
-        if not info.confirmed:
-            raise StoreError(
-                f"{challenge_id} is {rec.status}; only a confirmed challenge can be used (kblam review "
-                f"decide {challenge_id} --status confirmed --by NAME --reason TEXT --expect D)")
-        if not info.available:
-            reason = info.resolved.message if info.resolved is not None else "the record has no source"
-            path = _text(_mapping(rec.data.get("source")).get("path"))
-            raise StoreError(
-                f"{challenge_id}'s source is not available ({reason}); restore the version "
-                f"{challenge_id} was judged on, or retire it (kblam review decide {challenge_id} "
-                f"--status stale --by NAME --reason TEXT --expect D) and write a new challenge "
-                f"(kblam challenge new {path} --lines A-B --by NAME)")
-        finding = _finding_once(cfg, view, finding_id)
-        matches = matching.finding_matches(view, reader, finding)
-        match = next((item for item in matches if item.ordinal == ordinal), None)
-        if match is None:
-            raise StoreError(f"{finding_id} has no excerpt {ordinal}; it has {len(matches)} verbatim "
-                             f"tags (kblam use review {challenge_id} {finding_id} <ordinal> --by NAME "
-                             f"--proponent NAME)")
-        if match.is_hex:
-            raise StoreError(f"excerpt {ordinal} of {finding_id} is a hex byte rendering, which never "
-                             f"qualifies as a use")
-        if match.binary:
-            raise StoreError(f"excerpt {ordinal} of {finding_id} is binary-exempt, and a binary-exempt "
-                             f"excerpt never qualifies as a use")
-        if not match.verified:
-            raise StoreError(f"excerpt {ordinal} of {finding_id} is not a verified text match "
-                             f"({match.problem}); fix the excerpt or its citation, then run kblam use "
-                             f"review again")
-        if (challenge_id, match.key, match.tag_sha256) not in k14.affected_triples(view, reader, finding_id):
-            raise StoreError(f"{challenge_id} does not affect excerpt {ordinal} of {finding_id} "
-                             f"({match.path}:{_range_text(match.range)}); kblam challenge uses "
-                             f"{challenge_id} lists what it affects")
+        _rec, info = _use_challenge(
+            cfg, view, reader, challenge_id,
+            retry=f"kblam use review {challenge_id} {finding_id} {ordinal} --by {by} "
+                  f"--proponent {proponent}")
+        finding, match = _use_target(cfg, view, reader, challenge_id, finding_id, ordinal)
         rec_id = allocate_record_id(cfg, "checked-use")
-        today = _today()
-        citation = {"ordinal": match.ordinal, "path": match.path, "range": list(match.range),
-                    "tag_sha256": match.tag_sha256}
-        data = {"schema": records.SCHEMA, "id": rec_id, "created": today, "creator": by,
-                "proponent": proponent, "status": "open", "challenge": challenge_id,
-                "challenge_bind": info.digest, "finding": finding_id,
-                "finding_fingerprint": fingerprint(finding, cfg.scope_separator),
-                "finding_file_sha256": sha256_hex(finding.raw), "citation": citation,
-                "disposition": "", "reason": "", "decisions": []}
+        data, allocation = _use_record(cfg, info, challenge_id, finding_id, finding, match, by,
+                                       proponent, rec_id, _today())
         staged = _stage(cfg, "checked-use", rec_id, data)
-        receipts.write_allocation(cfg, rec_id, {
-            "id": rec_id, "created": today.isoformat(), "creator": by, "proponent": proponent,
-            "challenge": challenge_id, "challenge_bind": info.digest, "finding": finding_id,
-            "finding_fingerprint": data["finding_fingerprint"],
-            "finding_file_sha256": data["finding_file_sha256"], "citation": citation})
+        receipts.write_allocation(cfg, rec_id, allocation)
     return staged
+
+
+@dataclass(frozen=True)
+class StagedUse:
+    """One checked use `use review-all` staged: its file, the finding excerpt it binds and the relation
+    K14 found for that excerpt ("same" or "other")."""
+    path: Path
+    finding: str
+    ordinal: int
+    relation: str
+
+
+@dataclass(frozen=True)
+class HandledUse:
+    """One affected excerpt `use review-all` did not stage: a current use covers it (`use`), an open
+    use names it (`use` and `proponent`), or a staged file already does (`path`)."""
+    finding: str
+    ordinal: int
+    use: str = ""
+    proponent: str = ""
+    path: Path | None = None
+
+
+@dataclass(frozen=True)
+class UseBatch:
+    """What `use review-all` found and did for one challenge: the uses it staged, the excerpts already
+    handled (covered by a current use, named by an open one, or staged already) and how many warnings
+    need no use at all."""
+    staged: tuple[StagedUse, ...] = ()
+    covered: tuple[HandledUse, ...] = ()
+    open: tuple[HandledUse, ...] = ()
+    staged_already: tuple[HandledUse, ...] = ()
+    warnings: int = 0
+
+
+def use_review_all(cfg: Config, challenge_id: str, by: str, proponent: str,
+                   findings: tuple[str, ...] = ()) -> UseBatch:
+    """`kblam use review-all source-challenge-… --by NAME --proponent NAME [--finding F-…]`: stage one
+    checked use for every excerpt a confirmed challenge affects and no use covers or names yet, and
+    return what it found.
+
+    One lock, one view and one SourceReader for the whole run. Refuses like `use review`, with the same
+    texts: the challenge is not installed, does not parse, is not confirmed (an open one names the
+    confirmation; a rejected or stale one names the reopen and then the confirmation, the only route
+    back) or has no available source. `findings` restricts the run to the named findings and refuses
+    one with no excerpt relation at all. Every pair is checked with `use_review`'s own per-pair checks
+    before anything is written, so a refusal writes nothing.
+
+    An excerpt is not staged when: a current use covers it (k14 level "current"); an installed open use
+    names it (the approving decision is what clears it); or a staged checked-use file in
+    `.kblam/review-staging/` names it (a run that was interrupted, or a `use review` staged by hand). A
+    range overlap and an evidence or prose reference are warnings: counted, never staged. Each staged
+    pair gets the next checked-use ID and an allocation receipt, as `use review` writes them; an OSError
+    while writing stops the run with a StoreError naming the pairs already staged and the command that
+    stages the rest.
+    """
+    _check_id(challenge_id, "source-challenge")
+    _check_name(by, "--by")
+    _check_name(proponent, "--proponent")
+    wanted: list[str] = []
+    for finding_id in findings:
+        _check_finding_id(finding_id)
+        wanted.append(finding_id)
+    with writes.locked(cfg, "use review-all", mutating=False):
+        view = load_view(cfg)
+        reader = SourceReader(cfg, view)
+        _rec, info = _use_challenge(
+            cfg, view, reader, challenge_id,
+            retry=f"kblam use review-all {challenge_id} --by {by} --proponent {proponent}")
+        relations = k14.challenge_relations(view, reader, challenge_id)
+        if wanted:
+            excerpt_findings = {relation.finding for relation in relations
+                                if relation.ordinal is not None}
+            for finding_id in wanted:
+                if finding_id not in excerpt_findings:
+                    raise StoreError(
+                        f"{finding_id} has no excerpt {challenge_id} affects; kblam challenge uses "
+                        f"{challenge_id} lists what it affects")
+            keep = set(wanted)
+            relations = [relation for relation in relations if relation.finding in keep]
+        open_uses = _open_uses(view)
+        staged_files = _staged_uses(cfg)
+        to_stage: list[k14.Relation] = []
+        covered: list[HandledUse] = []
+        open_rows: list[HandledUse] = []
+        staged_rows: list[HandledUse] = []
+        warnings = 0
+        for relation in relations:
+            if relation.ordinal is None:       # an evidence or prose reference, not an excerpt
+                warnings += 1
+                continue
+            if relation.level == "current":
+                covered.append(HandledUse(relation.finding, relation.ordinal, use=relation.use or ""))
+                continue
+            if relation.relation == "range":   # a candidate line overlap: a warning, never a use
+                warnings += 1
+                continue
+            key = (challenge_id, relation.finding, relation.ordinal)
+            open_use = open_uses.get(key)
+            if open_use is not None:
+                open_rows.append(HandledUse(
+                    relation.finding, relation.ordinal, use=open_use.id or "",
+                    proponent=_text(_mapping(open_use.data).get("proponent"))))
+                continue
+            staged_path = staged_files.get(key)
+            if staged_path is not None:
+                staged_rows.append(HandledUse(relation.finding, relation.ordinal, path=staged_path))
+                continue
+            to_stage.append(relation)
+        targets = [_use_target(cfg, view, reader, challenge_id, relation.finding, relation.ordinal)
+                   for relation in to_stage]   # every pair checked before anything is written
+        staged: list[StagedUse] = []
+        today = _today()
+        for (finding, match), relation in zip(targets, to_stage, strict=True):
+            rec_id = allocate_record_id(cfg, "checked-use")
+            data, allocation = _use_record(cfg, info, challenge_id, relation.finding, finding, match,
+                                           by, proponent, rec_id, today)
+            path = cfg.review_staging_dir / f"{rec_id}.yaml"
+            try:
+                _stage(cfg, "checked-use", rec_id, data)
+                receipts.write_allocation(cfg, rec_id, allocation)
+            except OSError as exc:
+                raise StoreError(
+                    f"staged {len(staged)} of {len(to_stage)} checked uses for {challenge_id}, then "
+                    f"could not write {path} ({exc.strerror or exc}); the staged ones are complete "
+                    f"drafts: run kblam use review-all {challenge_id} again with the same options to "
+                    f"stage the rest (it skips the ones already staged)") from exc
+            staged.append(StagedUse(path=path, finding=relation.finding, ordinal=relation.ordinal,
+                                    relation=relation.relation))
+        batch = UseBatch(staged=tuple(staged), covered=tuple(covered), open=tuple(open_rows),
+                         staged_already=tuple(staged_rows), warnings=warnings)
+    return batch
+
+
+def format_use_batch(batch: UseBatch, challenge_id: str) -> str:
+    """The text `kblam use review-all` prints for `batch` (final newline included): the staged paths
+    with their finding excerpt and relation, the excerpts already handled, the warning count and the
+    next steps. Only the sections that have rows print; the next steps print when a use was staged or
+    an earlier run's staged file was found."""
+    out: list[str] = []
+    if batch.staged:
+        out.append(f"kblam use review-all: staged {len(batch.staged)} checked use(s) for {challenge_id}, "
+                   f"one for each excerpt it affects that no use covers or names yet:")
+        out += [f"  {row.path}  {row.finding} excerpt {row.ordinal} ({_relation_words(row.relation)})"
+                for row in batch.staged]
+    handled = (*batch.covered, *batch.open, *batch.staged_already)
+    if handled:
+        if not batch.staged:
+            out.append(f"kblam use review-all: nothing staged for {challenge_id}: every excerpt it "
+                       f"affects is covered, named by an open use or already staged.")
+        out.append("kblam use review-all: already handled, nothing staged for:")
+        out += [f"  {row.finding} excerpt {row.ordinal}: covered by {row.use}, which is approved and "
+                f"current" for row in batch.covered]
+        out += [f"  {row.finding} excerpt {row.ordinal}: {row.use} names it and is open; an agent other "
+                f"than its proponent{f' ({row.proponent})' if row.proponent else ''} approves it: kblam "
+                f"review list --open prints its digest D, then kblam review decide {row.use} --status "
+                f"approved --by NAME --reason TEXT --expect D" for row in batch.open]
+        out += [f"  {row.finding} excerpt {row.ordinal}: already staged at {row.path}; fill it and put "
+                f"it as below" for row in batch.staged_already]
+    if not handled and not batch.staged:
+        out.append(f"kblam use review-all: {challenge_id} affects no finding excerpt that needs a use; "
+                   f"nothing staged.")
+    if batch.warnings:
+        out.append(f"kblam use review-all: {batch.warnings} warning(s) for {challenge_id} need no use (a "
+                   f"line range that only overlaps the challenged lines, or a mention in evidence or "
+                   f"prose); kblam challenge uses {challenge_id} lists them.")
+    if batch.staged or batch.staged_already:
+        out.append("Next, for each staged file: if the finding no longer needs the excerpt, or relies on "
+                   "the challenged reading, edit the finding instead (kblam edit F-NNNN) and delete the "
+                   "staged file. Otherwise fill its disposition (unaffected_raw_bytes: the excerpt is "
+                   "still used only for the bytes it prints; rewritten_claim: the claim no longer relies "
+                   "on the challenged reading) and its reason, then put it: kblam put <path>. Then an "
+                   "agent other than the proponent approves each one: kblam review list --open prints "
+                   "its digest D, then kblam review decide checked-use-NNNN --status approved --by NAME "
+                   "--reason TEXT --expect D.")
+    return "\n".join(out) + "\n"
+
+
+def _relation_words(relation: str) -> str:
+    """The parenthetical a staged path line adds: what the excerpt does with the challenged text."""
+    return {"same": "quotes the challenged version",
+            "other": "quotes its text from another version of the source"}[relation]
 
 
 # --- listing ------------------------------------------------------------------------------------
@@ -571,6 +712,128 @@ def _finding_once(cfg: Config, view, finding_id: str):
     return found[0]
 
 
+def _use_challenge(cfg: Config, view, reader, challenge_id: str, retry: str):
+    """The installed, confirmed challenge with an available source that a use is staged against, and its
+    k13.ChallengeInfo, or a StoreError: not installed, not parsing (`retry` is the command to run again
+    once it is fixed), not confirmed (the step depends on the status) or its source unavailable."""
+    rec = _installed(cfg, "source-challenge", challenge_id, retry=retry)
+    info = k13.challenge_info(view, reader, rec)
+    if not info.confirmed:
+        raise StoreError(_not_confirmed(challenge_id, rec.status))
+    if not info.available:
+        reason = info.resolved.message if info.resolved is not None else "the record has no source"
+        path = _text(_mapping(rec.data.get("source")).get("path"))
+        raise StoreError(
+            f"{challenge_id}'s source is not available ({reason}); restore the version "
+            f"{challenge_id} was judged on, or retire it (kblam review decide {challenge_id} "
+            f"--status stale --by NAME --reason TEXT --expect D) and write a new challenge "
+            f"(kblam challenge new {path} --lines A-B --by NAME)")
+    return rec, info
+
+
+def _not_confirmed(challenge_id: str, status) -> str:
+    """Why a use needs a confirmed challenge, and the step that gets there: a rejected or stale one has
+    no direct route (decisions.transition_problem), so it names the reopen and then the confirmation,
+    or says no use is needed; every other status keeps the confirmation step (an open one's works, and
+    a status kblam does not know is K13's to report)."""
+    if status not in ("rejected", "stale"):
+        return (f"{challenge_id} is {status}; only a confirmed challenge can be used (kblam review "
+                f"decide {challenge_id} --status confirmed --by NAME --reason TEXT --expect D)")
+    return (f"{challenge_id} is {status}; only a confirmed challenge can be used, and a {status} "
+            f"challenge cannot be confirmed directly. If it should be judged again, reopen it (kblam "
+            f"review decide {challenge_id} --status open --by NAME --reason TEXT --expect D), then "
+            f"confirm it; otherwise no use is needed")
+
+
+def _use_target(cfg: Config, view, reader, challenge_id: str, finding_id: str, ordinal: int):
+    """The finding and the excerpt a use is staged for, after every per-pair check both staging
+    commands make, or a StoreError with that check's message: the finding is installed once and parses;
+    an excerpt exists at `ordinal`; it is a verified text match (never a hex byte rendering or
+    binary-exempt); and the challenge affects it."""
+    finding = _finding_once(cfg, view, finding_id)
+    matches = matching.finding_matches(view, reader, finding)
+    match = next((item for item in matches if item.ordinal == ordinal), None)
+    if match is None:
+        raise StoreError(f"{finding_id} has no excerpt {ordinal}; it has {len(matches)} verbatim "
+                         f"tags (kblam use review {challenge_id} {finding_id} <ordinal> --by NAME "
+                         f"--proponent NAME)")
+    if match.is_hex:
+        raise StoreError(f"excerpt {ordinal} of {finding_id} is a hex byte rendering, which never "
+                         f"qualifies as a use")
+    if match.binary:
+        raise StoreError(f"excerpt {ordinal} of {finding_id} is binary-exempt, and a binary-exempt "
+                         f"excerpt never qualifies as a use")
+    if not match.verified:
+        raise StoreError(f"excerpt {ordinal} of {finding_id} is not a verified text match "
+                         f"({match.problem}); fix the excerpt or its citation, then run kblam use "
+                         f"review again")
+    if (challenge_id, match.key, match.tag_sha256) not in k14.affected_triples(view, reader, finding_id):
+        raise StoreError(f"{challenge_id} does not affect excerpt {ordinal} of {finding_id} "
+                         f"({match.path}:{_range_text(match.range)}); kblam challenge uses "
+                         f"{challenge_id} lists what it affects")
+    return finding, match
+
+
+def _use_record(cfg: Config, info, challenge_id: str, finding_id: str, finding, match, by: str,
+                proponent: str, rec_id: str, today: date) -> tuple[dict, dict]:
+    """The staged checked-use record and its allocation receipt, as `use review` writes them: bound to
+    the challenge's subject digest, the finding and the excerpt, with blank `disposition` and `reason`."""
+    citation = {"ordinal": match.ordinal, "path": match.path, "range": list(match.range),
+                "tag_sha256": match.tag_sha256}
+    data = {"schema": records.SCHEMA, "id": rec_id, "created": today, "creator": by,
+            "proponent": proponent, "status": "open", "challenge": challenge_id,
+            "challenge_bind": info.digest, "finding": finding_id,
+            "finding_fingerprint": fingerprint(finding, cfg.scope_separator),
+            "finding_file_sha256": sha256_hex(finding.raw), "citation": citation,
+            "disposition": "", "reason": "", "decisions": []}
+    allocation = {"id": rec_id, "created": today.isoformat(), "creator": by, "proponent": proponent,
+                  "challenge": challenge_id, "challenge_bind": info.digest, "finding": finding_id,
+                  "finding_fingerprint": data["finding_fingerprint"],
+                  "finding_file_sha256": data["finding_file_sha256"], "citation": citation}
+    return data, allocation
+
+
+def _use_key(data: dict) -> tuple | None:
+    """(challenge, finding, excerpt ordinal) a checked use's record names, or None when the record does
+    not hold all three in a usable shape."""
+    citation = _mapping(data.get("citation"))
+    ordinal = citation.get("ordinal")
+    challenge, finding = data.get("challenge"), data.get("finding")
+    if (isinstance(challenge, str) and isinstance(finding, str)
+            and isinstance(ordinal, int) and not isinstance(ordinal, bool)):
+        return challenge, finding, ordinal
+    return None
+
+
+def _open_uses(view) -> dict[tuple, object]:
+    """The open installed checked use naming each (challenge, finding, excerpt ordinal), by key, in
+    view order: a pair an open use names is not staged again, because a second use covers nothing the
+    open one does not (k14._CurrentUses.open_for)."""
+    found = {}
+    for rec in view.records:
+        if rec.kind != "checked-use" or rec.status != "open" or not isinstance(rec.data, dict):
+            continue
+        key = _use_key(rec.data)
+        if key is not None:
+            found.setdefault(key, rec)
+    return found
+
+
+def _staged_uses(cfg: Config) -> dict[tuple, Path]:
+    """The checked use each file in `.kblam/review-staging/` names, by (challenge, finding, excerpt
+    ordinal); a file that does not parse is ignored. The view does not read staging, so this is how a
+    pair an earlier run (or a hand-staged `use review`) wrote is skipped rather than staged twice."""
+    found = {}
+    for path in _files(cfg.review_staging_dir):
+        rec = records.parse_record(display_path(cfg, path), path.read_bytes())
+        if rec.data is None:
+            continue
+        key = _use_key(rec.data)
+        if key is not None:
+            found.setdefault(key, path)
+    return found
+
+
 def _read_source(cfg: Config, source_path: str) -> bytes:
     """The working bytes of a challengeable source, or a StoreError: bad syntax, a path outside the
     repository, a protected root, a directory, or a missing file."""
@@ -608,8 +871,10 @@ _SHELL_SAFE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 
 def _shell_word(word: str) -> str:
     """`word` as one POSIX shell word in a printed command: unchanged when every character is in
-    [A-Za-z0-9._/@%+=:,~-], else single-quoted, a `'` inside written as `'\\''`."""
-    if word and all(char in _SHELL_SAFE for char in word):
+    [A-Za-z0-9._/@%+=:,~-] and it does not start with `~` or `@` (a leading `~` would expand to a home
+    path, and `@` starts a glob qualifier in some shells), else single-quoted, a `'` inside written as
+    `'\\''`."""
+    if word and word[0] not in "~@" and all(char in _SHELL_SAFE for char in word):
         return word
     return "'" + word.replace("'", "'\\''") + "'"
 
@@ -642,7 +907,8 @@ def _rev_refusal(source_path: str, rev: str, found: gitpin.RevBlob, working: boo
                 f"--oneline --all -- {_shell_word(found.rel)}")
     if found.problem == "not_a_file":
         return (f"{source_path} is not a file at {rev} (commit {found.commit[:12]}): Git records a "
-                f"directory, a symlink or a submodule there; challenge the file that holds the assertion")
+                f"directory, a symlink or a submodule there; challenge the file that holds the "
+                f"assertion; if no file holds it now, leave it as it is and tell the user")
     return None
 
 

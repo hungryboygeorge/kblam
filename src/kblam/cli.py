@@ -348,7 +348,9 @@ def _write_result(cfg, command: str, result: WriteResult) -> int:
         print(f"kblam challenge pin: {result.rec_id} pinned (subject digest {short})")
     if result.newly_affected:  # confirmations only (SPEC §5.2.4)
         print(f"kblam review decide: {result.rec_id} now affects {', '.join(result.newly_affected)}; run "
-              f"kblam challenge uses {result.rec_id} for each excerpt and the command that fixes it")
+              f"kblam challenge uses {result.rec_id} for each excerpt and the command that fixes it, or "
+              f"kblam use review-all {result.rec_id} --by NAME --proponent NAME to stage a use for each "
+              f"excerpt that still needs one")
     for issue in result.remaining:   # errors owned by other records or findings: validate still fails
         print(issue.format(view))
     if result.remaining:
@@ -419,6 +421,13 @@ def _cmd_task_show(cfg, args) -> int:
 
 def _cmd_use_review(cfg, args) -> int:
     print(review_stage.use_review(cfg, args.challenge, args.finding, args.ordinal, args.by, args.proponent))
+    return EXIT_OK
+
+
+def _cmd_use_review_all(cfg, args) -> int:
+    batch = review_stage.use_review_all(cfg, args.challenge, args.by, args.proponent,
+                                        findings=tuple(args.finding))
+    _print_text(review_stage.format_use_batch(batch, args.challenge))
     return EXIT_OK
 
 
@@ -1188,7 +1197,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=_cmd_task_show, command_name="task show")
 
     p = sub.add_parser("use", help="checked uses (§5.2.5): review stages one for a confirmed challenge's "
-                                   "affected excerpt")
+                                   "affected excerpt; review-all stages one for each affected excerpt no "
+                                   "use covers yet")
     us = p.add_subparsers(dest="use_command", required=True, metavar="COMMAND")
     s = us.add_parser("review", help="stage a use of an affected excerpt of an installed finding and print "
                                      "the staged path")
@@ -1199,6 +1209,17 @@ def build_parser() -> argparse.ArgumentParser:
     _add_by(s)
     _add_proponent(s)
     s.set_defaults(func=_cmd_use_review, command_name="use review")
+    s = us.add_parser("review-all", help="stage a use for every excerpt of an installed finding that a "
+                                         "confirmed challenge affects and no use covers or names yet, and "
+                                         "print each staged path")
+    s.add_argument("challenge", metavar="source-challenge-NNNN")
+    s.add_argument("--finding", action="append", default=[], metavar="F-NNNN",
+                   help="only this finding's excerpts (repeat for several); use it when the affected "
+                        "findings have different authors, since one run gives every staged use the same "
+                        "--proponent")
+    _add_by(s)
+    _add_proponent(s)
+    s.set_defaults(func=_cmd_use_review_all, command_name="use review-all")
 
     p = sub.add_parser("review", help="decisions on records, the record list and the review index (§5.2.5)")
     rv = p.add_subparsers(dest="review_command", required=True, metavar="COMMAND")
