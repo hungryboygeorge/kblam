@@ -21,7 +21,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
 from kblam import resolutions
-from kblam.check import CONFLICT, QUANTITY_CONFLICT, REVISION, SAME_FACT, Checker, CheckResult, Verdict
+from kblam.check import (CONFLICT, QUANTITY_CONFLICT, RESTATES, REVISION, SAME_FACT, Checker, CheckResult,
+                         Verdict, not_raised_rule)
 from kblam.config import Config
 from kblam.finding import ID_RE, Finding, fingerprint, id_number
 from kblam.jev import CACHE_NAME, PairCache, Side
@@ -201,12 +202,62 @@ def open_items(cfg: Config, view: KBView) -> list[ReviewItem]:
     return [i for i in items if i.open and i.kind != "rejected"]
 
 
+def _claim_lines(cfg: Config, item: ReviewItem, view: KBView, finding_id: str, then_state: str,
+                 cache: dict) -> list[str]:
+    """One side's claim at the state the pair was resolved at, and now. `cache` is keyed by (finding ID,
+    state hash) and kept for one command, so each git walk runs at most once per command. git never makes
+    the command fail: a walk that cannot run prints the "unknown" line (the ack precedent, SPEC §7)."""
+    from kblam.store import claim_at_state  # avoid an import cycle: store imports review
+
+    key = (finding_id, then_state)
+    if key not in cache:
+        try:
+            cache[key] = claim_at_state(cfg, finding_id, then_state)
+        except Exception as exc:  # any git failure degrades the display; it never fails put, check or items
+            cache[key] = exc
+    then = cache[key]
+    if isinstance(then, Exception):
+        lines = [f"{finding_id} claim then: unknown, because git could not be read ({then})"]
+    elif then is None:
+        lines = [f"{finding_id} claim then: not in the history of HEAD (that version was never committed)"]
+    else:
+        lines = [f"{finding_id} claim then: \"{then}\""]
+    if item.kind == "rejected" and finding_id == item.new_id:
+        lines.append(f"{finding_id} claim now: the staged version that was refused")  # no tree copy exists
+    else:
+        finding = next((f for f in view.findings if f.file_id == finding_id), None)
+        lines.append(f"{finding_id} claim now: \"{finding.claim}\"" if finding is not None
+                     else f"{finding_id} claim now: not in the knowledge base")
+    return lines
+
+
+def history_lines(cfg: Config, item: ReviewItem, view: KBView, ledger: list[resolutions.Resolution],
+                  cache: dict) -> list[str]:
+    """How the pair `item` raises was resolved earlier, and the claim each side changed from (SPEC §6.4,
+    M6.12): [] for an item that is not open, is not on a pair, or whose pair was never resolved distinct.
+    `ledger` is kblam.resolutions.jsonl in file order; `cache` is kept for one command. Never raises: a git
+    failure becomes the "unknown" line, and the caller's exit status is unchanged."""
+    if item.kind not in ("review", "rejected") or not item.open or item.existing_id is None:
+        return []
+    earlier = resolutions.earlier_distinct(ledger, item.new_id, item.existing_id)
+    if earlier is None:
+        return []
+    lines = [f"earlier: {item.new_id} and {item.existing_id} were resolved as distinct on {earlier.date} "
+             f"(UTC): \"{earlier.reason}\""]
+    resolved_states = {side[0]: side[1] for side in earlier.sides}
+    for finding_id, state in ((item.new_id, item.new_state), (item.existing_id, item.existing_state)):
+        if state is None or resolved_states.get(finding_id) == state:
+            continue  # item written before M6.10, or the side's claim and scope are as they were then
+        lines += _claim_lines(cfg, item, view, finding_id, resolved_states[finding_id], cache)
+    return lines
+
+
 @dataclass
 class Recorded:
     result: CheckResult
     opened: list[ReviewItem]           # review items open for this result's verdicts
     unchecked: ReviewItem | None
-    closed: list[ReviewItem] = field(default_factory=list)  # items a not-raised verdict closed
+    closed: list[ReviewItem] = field(default_factory=list)  # items a not-raised rule closed
 
 
 def record(cfg: Config, view: KBView, results: list[CheckResult], *, reject_as_review: bool) -> list[Recorded]:
@@ -215,9 +266,13 @@ def record(cfg: Config, view: KBView, results: list[CheckResult], *, reject_as_r
     Review-mode verdicts become review items; reject verdicts too when `reject_as_review` (the finding
     is already in the tree). A result missing any answer opens an unchecked item; a complete one
     closes the finding's unchecked items and is remembered in pairs.sqlite for `kblam check`.
+
+    The file is a log (SPEC §6.4, M6.12): at most one open line per item ID, and a closed line is never
+    replaced or dropped, so a re-raise whose ID has only closed lines appends a new open line after them.
     """
     cache = PairCache(cfg.state_dir / CACHE_NAME)
-    items = {i.id: i for i in load_items(cfg)}
+    items = load_items(cfg)
+    findings = _findings_by_id(view)
     out = []
     for result in results:
         opened = []
@@ -226,62 +281,97 @@ def record(cfg: Config, view: KBView, results: list[CheckResult], *, reject_as_r
             if verdict.mode == "reject" and not reject_as_review:
                 continue
             item = review_item(verdict)
-            if item.id in items and items[item.id].open and items[item.id].kind == item.kind:
-                item = items[item.id]
-            items[item.id] = item
+            previous = next((i for i in items if i.id == item.id and i.open), None)
+            if previous is not None and previous.kind == item.kind:
+                item = previous
+            else:
+                if previous is not None:  # an open line of another kind at this ID: close it, keep the record
+                    previous.close(f"superseded by a re-put at {item.new_fp[:12]}, never adjudicated")
+                items.append(item)
             opened.append(item)
         for rule in result.not_raised:  # the pair's shape now rules the verdict out (§6.4, M6.12)
-            previous = items.get(review_item(rule.verdict).id)
-            if previous is None or not previous.open or previous.kind != "review":
+            previous = next((i for i in items if i.id == review_item(rule.verdict).id and i.open), None)
+            if previous is None or previous.kind != "review":
                 continue
             previous.close(f"not raised any more: {rule.why}")
             rule.closed_id = previous.id
             closed.append(previous)
+        closed_here = {id(i) for i in closed}
+        for item in items:  # the item's own direction closes too, whichever of the pair was put (M6.12)
+            if not (item.open and item.kind == "review" and item.verdict == RESTATES
+                    and item.existing_id is not None):
+                continue
+            if result.finding_id not in (item.new_id, item.existing_id) or id(item) in closed_here:
+                continue
+            existing, new = findings.get(item.existing_id), findings.get(item.new_id)
+            if existing is None or new is None:  # missing, or the ID is ambiguous: no rule to evaluate
+                continue
+            rule = not_raised_rule(cfg, existing, new)
+            if rule is None:
+                continue
+            item.close(f"not raised any more: {rule[1]}")
+            closed.append(item)
+            closed_here.add(id(item))
+            pair = {item.new_id, item.existing_id}
+            for stated in result.not_raised:  # one printed line: the sentence says it closed the item
+                if stated.closed_id is None and {stated.verdict.new_id, stated.verdict.existing_id} == pair:
+                    stated.closed_id = item.id
+                    break
         unchecked = None
         if result.unavailable:
             unchecked = unchecked_item(result)
-            if unchecked.id in items and items[unchecked.id].open and items[unchecked.id].kind == "unchecked":
-                items[unchecked.id].message = unchecked.message  # the latest failure's reason
-                unchecked = items[unchecked.id]
-            items[unchecked.id] = unchecked
+            previous = next((i for i in items if i.id == unchecked.id and i.open), None)
+            if previous is not None and previous.kind == "unchecked":
+                previous.message = unchecked.message  # the latest failure's reason
+                unchecked = previous
+            else:
+                if previous is not None:
+                    previous.close(f"superseded by a re-put at {unchecked.new_fp[:12]}, never adjudicated")
+                items.append(unchecked)
         else:
-            for item in items.values():
+            for item in items:
                 if item.open and item.kind == "unchecked" and item.new_id == result.finding_id:
                     item.close("checked")
             if result.jev_enabled:
                 cache.mark_checked(result.finding_id, result.fingerprint)
         out.append(Recorded(result, opened, unchecked, closed))
-    reconcile(list(items.values()), current_fingerprints(view))
-    save_items(cfg, list(items.values()))
+    reconcile(items, current_fingerprints(view))
+    save_items(cfg, items)
     return out
 
 
 def record_rejected(cfg: Config, check: CheckResult) -> list[ReviewItem]:
     """`put` was refused by the Jev check (§6.4): record each rejecting verdict as a rejected item and
     close the finding's open rejected items raised at another fingerprint of the staged file. An item
-    already open on the same verdict and pair is left as it stands, except that one recorded before
-    M6.10 gains the sides' state hashes, which resolving it needs. A `quantity_conflict` records
-    nothing. Call under the lock; `findings/` is untouched."""
-    items = {i.id: i for i in load_items(cfg)}
+    already open on the same verdict, pair and kind is left as it stands, except that one recorded before
+    M6.10 gains the sides' state hashes, which resolving it needs.
+
+    The file is a log: a closed line is never replaced, so a refused put whose item was closed before
+    appends a new rejected item. A `quantity_conflict` records nothing. Call under the lock; `findings/`
+    is untouched."""
+    items = load_items(cfg)
     reopened, closed, stamped = [], [], False
     for verdict in check.verdicts:
         if verdict.mode != "reject" or verdict.verdict not in JEV_REJECTS:
             continue
         item = rejected_item(verdict)
-        if item.id in items and items[item.id].open:
-            item = items[item.id]  # the same verdict on the same pair at the same fingerprints
+        previous = next((i for i in items if i.id == item.id and i.open), None)
+        if previous is not None and previous.kind == "rejected":
+            item = previous  # the same verdict on the same pair at the same fingerprints
             if item.new_state is None:  # recorded before M6.10: add what kblam resolve records (§6.4)
                 item.new_state, item.existing_state, stamped = verdict.new_state, verdict.existing_state, True
         else:
-            items[item.id] = item
+            if previous is not None:  # an open line of another kind at this ID: close it, keep the record
+                previous.close(f"superseded by a re-put at {item.new_fp[:12]}, never adjudicated")
+            items.append(item)
             reopened.append(item)
-    for item in items.values():
+    for item in items:
         if (item.open and item.kind == "rejected" and item.new_id == check.finding_id
                 and item.new_fp != check.fingerprint):
             item.close("the staged finding changed")
             closed.append(item)
     if reopened or closed or stamped:
-        save_items(cfg, list(items.values()))
+        save_items(cfg, items)
     return reopened
 
 
@@ -396,7 +486,9 @@ def resolve(cfg: Config, item_id: str, reason: str) -> list[ReviewItem]:
         view = load_view(cfg)
         fps = current_fingerprints(view)
         reconcile(items, fps)
-        item = next((i for i in items if i.id == item_id), None)
+        matches = [i for i in items if i.id == item_id]
+        # the file is a log (M6.12): an ID may have closed lines before its open one, so prefer the open line
+        item = next((i for i in matches if i.open), matches[-1] if matches else None)
         if item is None:
             raise ReviewError(f"no item {item_id} in .kblam/{REVIEW_NAME}; kblam validate lists the open ones")
         if item.kind == "unchecked":

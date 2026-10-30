@@ -4,11 +4,13 @@ transport from test_check; nothing here touches the network."""
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 
-from kblam import items
+from kblam import items, resolutions
 from kblam.finding import fingerprint
-from kblam.review import ReviewItem, load_items, save_items
+from kblam.review import ReviewItem, current_fingerprints, load_items, save_items
 from kblam.store import edit_finding
 from kblam.view import load_view
 
@@ -63,6 +65,29 @@ def test_items_lists_every_open_item_reconciled_against_the_tree(kb, capsys):
 def test_items_with_nothing_open_says_so(kb, capsys):
     assert run(kb, "items") == 0
     assert capsys.readouterr().out == "kblam items: no open review, rejected or unchecked items\n"
+
+
+def test_items_shows_the_earlier_resolution_and_the_changed_claim(kb, capsys, monkeypatch):
+    kb.add("F-0001", "motor", E1)
+    kb.add("F-0002", "drift", N)
+    view = load_view(kb.cfg)
+    fps = current_fingerprints(view)
+    resolutions.append(kb.cfg, resolutions.resolution(
+        resolutions.DISTINCT, [("F-0001", "a" * 12), ("F-0002", "b" * 12)], "different runs"))
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    monkeypatch.setattr("kblam.store.claim_at_state", lambda cfg, finding_id, state: "The old claim.")
+    save_items(kb.cfg, [ReviewItem("R-00000001", "review", "open", "F-0002", fps["F-0002"], "F-0001",
+                                   fps["F-0001"], "restates_and_extends", message="m", created="t",
+                                   new_state="c" * 12, existing_state="a" * 12)])
+    capsys.readouterr()
+
+    assert run(kb, "items") == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[1:4] == [
+        f"  earlier: F-0002 and F-0001 were resolved as distinct on {today} (UTC): \"different runs\"",
+        "  F-0002 claim then: \"The old claim.\"",
+        f"  F-0002 claim now: \"{N}\""]  # F-0001's state is the one the resolution recorded: nothing changed
+    assert out[-1].startswith("kblam items: 1 open item(s) (1 review)")
 
 
 # --- --reworded ---------------------------------------------------------------------------------

@@ -574,6 +574,25 @@ def _question(verdict: str) -> str:
     return jev_prompts.REVISION_KEY if verdict == REVISION else jev_prompts.RELATION_KEY
 
 
+def not_raised_rule(cfg: Config, existing: Finding, new: Finding) -> tuple[str, str] | None:
+    """(reason, why) when §6.4 (M6.12) rules a restates_and_extends verdict out in this direction: the
+    findings are linked through depends_on (either way), or `existing` is reported and `new` is not, since
+    no finding may build on a reported one and its detail cannot move there. None otherwise. `new` and
+    `existing` play the verdict's roles, so the `reported` clause keeps its direction."""
+    existing_id, new_id = existing.file_id, new.file_id
+    if existing_id in _depends(new):
+        return "depends_on", (f"{new_id} lists {existing_id} in depends_on, so it is meant to build on "
+                              f"{existing_id}")
+    if new_id in _depends(existing):
+        return "depends_on", (f"{existing_id} lists {new_id} in depends_on, so it is meant to build on "
+                              f"{new_id}")
+    reported = reported_label(cfg)
+    if reported and _meta(existing).get("label") == reported and _meta(new).get("label") != reported:
+        return "reported", (f"{existing_id} is {reported}: no finding may build on it, so the detail cannot "
+                            f"move into it")
+    return None
+
+
 class Checker:
     """Runs §6 checks. Answers are kept for the checker's life, so put's under-lock pass reuses its
     pre-lock answers even where the pair cache would not (it never stores a mismatched model's answer).
@@ -794,21 +813,8 @@ class Checker:
         low-confidence fallback, so an answer never becomes a low_confidence item through this rule."""
         if verdict.verdict != RESTATES or verdict.existing_id is None:
             return None
-        existing = findings[verdict.existing_id]
-        if verdict.existing_id in _depends(new_finding):
-            return NotRaised(verdict, "depends_on",
-                             f"{verdict.new_id} lists {verdict.existing_id} in depends_on, so it is meant to "
-                             f"build on {verdict.existing_id}")
-        if verdict.new_id in _depends(existing):
-            return NotRaised(verdict, "depends_on",
-                             f"{verdict.existing_id} lists {verdict.new_id} in depends_on, so it is meant to "
-                             f"build on {verdict.new_id}")
-        reported = reported_label(self.cfg)
-        if reported and _meta(existing).get("label") == reported and _meta(new_finding).get("label") != reported:
-            return NotRaised(verdict, "reported",
-                             f"{verdict.existing_id} is {reported}: no finding may build on it, so the detail "
-                             f"cannot move into it")
-        return None
+        rule = not_raised_rule(self.cfg, findings[verdict.existing_id], new_finding)
+        return None if rule is None else NotRaised(verdict, *rule)
 
     def _decide(self, result: CheckResult, new: Side, new_finding: Finding,
                 pairs: list[tuple[Finding, list[QuantityConflict]]],

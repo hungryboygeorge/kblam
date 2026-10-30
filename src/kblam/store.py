@@ -75,6 +75,7 @@ class PutResult:
     check: CheckResult | None = None                              # the Jev check (SPEC §6), once validation passed
     review: list[review.ReviewItem] = field(default_factory=list) # review items open for this write
     unchecked: review.ReviewItem | None = None                    # set when Jev could not answer everything
+    closed_items: list[review.ReviewItem] = field(default_factory=list)  # items this put's check closed (§6.4)
     rejected_items: list[review.ReviewItem] = field(default_factory=list)  # recorded by a refused put (§6.4)
     stale: list[str] = field(default_factory=list)      # claim-task/checked-use IDs this put makes stale
     kept: list[Issue] = field(default_factory=list)               # K14 errors the put leaves in place
@@ -685,6 +686,7 @@ def _put(cfg: Config, source: Path, checker: Checker) -> PutResult:
     recorded, = review.record(cfg, view, [result.check], reject_as_review=False)
     review.close_rejected(cfg, finding_id, fingerprint(written, separator))
     result.review, result.unchecked = recorded.opened, recorded.unchecked
+    result.closed_items = recorded.closed
     return result
 
 
@@ -752,14 +754,12 @@ def _ack(cfg: Config, dependent_id: str, target_id: str) -> AckResult:
     return result
 
 
-def recorded_version(cfg: Config, target: Finding, recorded: str) -> tuple[str, str] | None:
-    """(short commit hash, claim) of the newest version of `target` in the history of HEAD whose fingerprint is
-    `recorded`: the target as a dependent last checked it (SPEC §7 ack). None when no version has it, as when
-    it was never committed. GitUnavailable when git cannot answer.
-
-    Every path the ID had under the KB root counts, so a version from before a topic or slug change is
-    found however much the file changed with it."""
-    spec = f":(glob){cfg.findings_dir}/**/{target.file_id}-*.md"
+def _history_versions(cfg: Config, file_id: str):
+    """Every version of the finding with `file_id` in the history of HEAD, newest first, as (short commit
+    hash, parsed finding): the walk `recorded_version` and `claim_at_state` share. Every path the ID had under
+    the KB root counts, so a version from before a topic or slug change is found however much the file changed
+    with it. GitUnavailable when git cannot answer."""
+    spec = f":(glob){cfg.findings_dir}/**/{file_id}-*.md"
     out = _git(cfg, "log", "--no-renames", "--format=%H %h", "--name-only", "-z", "--", spec)
     versions: list[tuple[bytes, str, bytes]] = []  # (commit, short commit, path), newest first
     commit = None
@@ -776,10 +776,35 @@ def recorded_version(cfg: Config, target: Finding, recorded: str) -> tuple[str, 
     for (_full, short, path), raw in zip(versions, blobs):
         if raw is None:
             continue  # the path was removed in that commit
-        then = parse_finding(path.decode("utf-8", "replace"), raw)
+        yield short, parse_finding(path.decode("utf-8", "replace"), raw)
+
+
+def recorded_version(cfg: Config, target: Finding, recorded: str) -> tuple[str, str] | None:
+    """(short commit hash, claim) of the newest version of `target` in the history of HEAD whose fingerprint is
+    `recorded`: the target as a dependent last checked it (SPEC §7 ack). None when no version has it, as when
+    it was never committed. GitUnavailable when git cannot answer.
+
+    Every path the ID had under the KB root counts, so a version from before a topic or slug change is
+    found however much the file changed with it."""
+    for short, then in _history_versions(cfg, target.file_id):
         if (then.ok and then.file_id == target.file_id
                 and fingerprint_as(recorded, then, cfg.scope_separator) == recorded):
             return short, then.claim
+    return None
+
+
+def claim_at_state(cfg: Config, finding_id_or_target: str | Finding, state_hash: str) -> str | None:
+    """The claim of the newest version of the finding in the history of HEAD whose state hash (SPEC §6.5) is
+    `state_hash`: the version an earlier resolution was recorded on. `finding_id_or_target` is a finding ID or
+    a Finding. None when no version has that state, as when it was never committed. GitUnavailable when git
+    cannot answer.
+
+    `recorded_version`'s walk: every path the ID had under the KB root counts."""
+    file_id = (finding_id_or_target.file_id if isinstance(finding_id_or_target, Finding)
+               else finding_id_or_target)
+    for _short, then in _history_versions(cfg, file_id):
+        if then.ok and then.file_id == file_id and Side.of(then, cfg.scope_separator).state_hash == state_hash:
+            return then.claim
     return None
 
 

@@ -138,6 +138,31 @@ def test_a_crlf_checkout_and_a_line_separator_in_a_reason_still_parse(jkb):
     assert resolutions.load(jkb.cfg) == [one, two]
 
 
+# --- earlier_distinct: the pair's last resolution, in either order ---------------------------------
+
+
+def pair_line(kind: str, a: str, b: str, reason: str, day: str = "2026-10-20") -> resolutions.Resolution:
+    return resolutions.Resolution(tuple(sorted(((a, "a" * 12), (b, "b" * 12)))), kind, reason, day)
+
+
+def test_earlier_distinct_matches_the_pair_in_either_order_and_takes_the_last_line():
+    first = pair_line(resolutions.DISTINCT, "F-0001", "F-0002", "first", "2026-10-01")
+    second = pair_line(resolutions.DISTINCT, "F-0002", "F-0001", "second", "2026-10-02")
+    assert resolutions.earlier_distinct([first], "F-0001", "F-0002") is first
+    assert resolutions.earlier_distinct([first], "F-0002", "F-0001") is first
+    assert resolutions.earlier_distinct([first, second], "F-0002", "F-0001") is second
+
+
+def test_earlier_distinct_ignores_other_pairs_a_not_revision_line_and_no_match():
+    pair = pair_line(resolutions.DISTINCT, "F-0001", "F-0002", "the pair")
+    other = pair_line(resolutions.DISTINCT, "F-0002", "F-0003", "another pair")
+    revision = resolutions.Resolution((("F-0001", "a" * 12),), resolutions.NOT_REVISION, "not a revision",
+                                      "2026-10-03")
+    assert resolutions.earlier_distinct([], "F-0001", "F-0002") is None
+    assert resolutions.earlier_distinct([other, revision], "F-0001", "F-0002") is None
+    assert resolutions.earlier_distinct([pair, other, revision], "F-0001", "F-0002") is pair
+
+
 # --- what a resolution suppresses ------------------------------------------------------------------
 
 

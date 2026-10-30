@@ -64,6 +64,17 @@ def by_key(resolutions: list[Resolution]) -> dict[tuple[str, frozenset], Resolut
     return {key(r.kind, r.sides): r for r in resolutions}
 
 
+def earlier_distinct(resolutions: list[Resolution], id_a: str, id_b: str) -> Resolution | None:
+    """The last `distinct` line in file order whose two sides are the IDs {id_a, id_b}, in either order, at
+    any state hashes; None when the pair was never resolved distinct."""
+    wanted = {id_a, id_b}
+    found = None
+    for r in resolutions:
+        if r.kind == DISTINCT and len(r.sides) == 2 and {side[0] for side in r.sides} == wanted:
+            found = r  # file order is the only ordering (the date is day-granularity): the last one wins
+    return found
+
+
 def _damaged(where: str, problem: str) -> ResolutionError:
     return ResolutionError(
         f"{where}: {problem}. Only kblam resolve writes {RESOLUTIONS_NAME}, one resolution per line, and it "

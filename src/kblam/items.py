@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from kblam import review
+from kblam import resolutions, review
 from kblam.check import CONFLICT, LOW_CONFIDENCE, RESTATES, REVISION, SAME_FACT, parse_policy
 from kblam.config import Config
 from kblam.finding import fingerprint_as, is_v1_fingerprint
@@ -114,11 +114,16 @@ def stats(cfg: Config, view: KBView | None = None) -> list[VerdictStats]:
 # --- output -------------------------------------------------------------------------------------
 
 
-def listing_lines(items: list[ReviewItem]) -> list[str]:
+def listing_lines(cfg: Config, items: list[ReviewItem], view: KBView) -> list[str]:
     if not items:
         return ["kblam items: no open review, rejected or unchecked items"]
     counts = [(kind, sum(1 for item in items if item.kind == kind)) for kind in ("review", "rejected", "unchecked")]
-    return [item.describe() for item in items] + [
+    ledger, cache = resolutions.load(cfg), {}
+    lines = []
+    for item in items:
+        lines.append(item.describe())
+        lines += [f"  {line}" for line in review.history_lines(cfg, item, view, ledger, cache)]
+    return lines + [
         f"kblam items: {len(items)} open item(s) ({', '.join(f'{n} {kind}' for kind, n in counts if n)}); open "
         f"review and unchecked items fail kblam validate, rejected ones do not"]
 

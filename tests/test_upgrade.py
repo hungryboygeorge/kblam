@@ -362,6 +362,21 @@ def test_upgrade_moves_open_items_to_v2_under_the_ids_a_check_gives_and_closes_c
     assert all(i.id in listed for i in moved)
 
 
+def test_upgrade_keeps_the_later_open_line_when_a_re_key_gives_two_the_same_id(kb, capsys):
+    two_findings(kb)
+    moved = old_item("R-old00001", "review", ("F-0002", v2_of(kb, "F-0002")), ("F-0001", v2_of(kb, "F-0001")))
+    moved.id = review.item_id_of(moved)  # already at v2: a re-key cannot move it, so the v1 line lands on its ID
+    v1 = old_item("R-old00002", "review", ("F-0002", v1_of(kb, "F-0002")), ("F-0001", v1_of(kb, "F-0001")))
+    assert review.item_id_of(moved) != v1.id
+    save_items(kb.cfg, [moved, v1])
+    capsys.readouterr()
+
+    assert run(kb, "upgrade") == 0
+    closed, opened = load_items(kb.cfg)
+    assert [(closed.id, closed.status), (opened.id, opened.status)] == [(moved.id, "closed"), (moved.id, "open")]
+    assert closed.close_reason == (f"superseded by a re-put at {v2_of(kb, 'F-0002')[:12]}, " f"never adjudicated")
+
+
 def test_after_upgrade_checked_marks_and_cached_answers_ask_jev_nothing_again(jkb, capsys):
     """The state of an old kblam is simulated from a real check: its marks and answers re-keyed as the
     kblam before M6.10 keyed them (v1 fingerprints, the combined prompt id)."""

@@ -9,7 +9,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from kblam import approval, k13, k15, recheck, records, registry, review_stage, review_write, writes
+from kblam import (approval, k13, k15, recheck, records, registry, resolutions, review_stage, review_write,
+                   writes)
 from kblam.approval import ApprovalError
 from kblam.check import parse_policy
 from kblam.config import CONFIG_NAME, ConfigError, load_config
@@ -20,7 +21,8 @@ from kblam.hook import run as run_hook
 from kblam.jev import CallInfo, CostBucket, JevClient, JevUnavailable, cost_summary, jev_settings, smoke_sides
 from kblam.lock import LockError
 from kblam.recheck import RecheckError, shown
-from kblam.review import Recorded, ReviewError, audit, check_findings, check_pending, open_items, resolve
+from kblam.review import (Recorded, ReviewError, audit, check_findings, check_pending, history_lines,
+                          open_items, resolve)
 from kblam.review_write import WriteResult
 from kblam.rules import Dependency, dependencies, errors, validate
 from kblam.sources import SourceReader
@@ -143,8 +145,8 @@ def _cmd_validate(cfg, args) -> int:
         with writes.locked(cfg, "validate --record", mutating=True):
             if read_recorded(cfg) is None:
                 return _validate(cfg, args, baseline=True)
-    _print_checks("validate --record", check_findings(cfg, None, command="validate --record",
-                                                     client_factory=JevClient))
+    _print_checks(cfg, "validate --record", check_findings(cfg, None, command="validate --record",
+                                                          client_factory=JevClient))
     with writes.locked(cfg, "validate --record", mutating=True):  # it writes tree.hash (SPEC §5.2.6)
         return _validate(cfg, args)
 
@@ -226,6 +228,13 @@ def _stale_line(command: str, rec_id: str, finding_id: str, view) -> str:
             f"to); a reviewer rechecks it and runs {_rebind_command(rec_id, view)}. kblam validate fails until then")
 
 
+def _unattached_closes(rules, closed) -> list:
+    """The items a check closed that no printed not-raised line already accounts for: a rule on the pair in
+    the other direction prints "It closed R-…" itself (SPEC §6.4, M6.12)."""
+    attached = {rule.closed_id for rule in rules if rule.closed_id}
+    return [item for item in closed if item.id not in attached]
+
+
 def _cmd_put(cfg, args) -> int:
     if records.FILENAME_RE.match(Path(args.file).name):  # a source-challenge-/claim-task-/checked-use- file
         return _write_result(cfg, "put", review_write.put_record(cfg, Path(args.file)))
@@ -248,9 +257,13 @@ def _cmd_put(cfg, args) -> int:
     _check_notes("put", result.check)
     if result.rejected:
         items = {(i.verdict, i.existing_id): i for i in result.rejected_items}
+        ledger, cache = resolutions.load(cfg), {}
         for verdict in result.check.verdicts:
             item = items.get((verdict.verdict, verdict.existing_id))
             print(item.describe() if item else f"{verdict.mode} {verdict.describe()}")
+            if item is not None:
+                for line in history_lines(cfg, item, result.view, ledger, cache):
+                    print(f"kblam put:   {line}")
         for line in result.check.unavailable:
             print(f"unchecked {line}")
         for line in warnings:
@@ -262,6 +275,9 @@ def _cmd_put(cfg, args) -> int:
         print(f"kblam put: resolved as distinct, not raised: {verdict.describe()}")
     for rule in result.check.not_raised:
         print(f"kblam put: not raised: {rule.describe()}")
+    for item in _unattached_closes(result.check.not_raised, result.closed_items):
+        print(f"kblam put: closed {item.id} ({item.verdict} {item.new_id} vs {item.existing_id}): "
+              f"{item.close_reason}")
     print(f"kblam put: {result.finding_id} -> {result.target}")
     for old in result.removed:
         print(f"kblam put: removed {old} (same ID, old slug or topic)")
@@ -271,8 +287,13 @@ def _cmd_put(cfg, args) -> int:
         print(f"kblam put: {dependent} is now suspect (it depends on {result.finding_id}, which this put "
               f"changed); re-read {result.finding_id}, then kblam ack {dependent} {result.finding_id}, or "
               f"edit {dependent}. kblam validate fails until then")
+    ledger = cache = None
     for item in result.review + ([result.unchecked] if result.unchecked else []):
         print(f"kblam put: {item.describe()}. kblam validate fails until it is closed")
+        if ledger is None:
+            ledger, cache = resolutions.load(cfg), {}
+        for line in history_lines(cfg, item, result.view, ledger, cache):
+            print(f"kblam put:   {line}")
     for line in warnings:
         print(line)
     existing_errors = [issue for issue in result.warnings if issue.is_error]
@@ -449,9 +470,10 @@ def _add_evidence(parser) -> None:
                         help="a file cited by the decision, split at its first two colons; repeatable")
 
 
-def _print_checks(command: str, recorded: list[Recorded]) -> bool:
+def _print_checks(cfg, command: str, recorded: list[Recorded]) -> bool:
     """Print each check's outcome; True if any left an open item."""
     left_open = False
+    ledger = cache = view = None
     if recorded:
         _check_notes(command, recorded[0].result)
     for r in recorded:
@@ -466,8 +488,16 @@ def _print_checks(command: str, recorded: list[Recorded]) -> bool:
             print(f"  resolved as distinct, not raised: {verdict.describe()}")
         for rule in check.not_raised:
             print(f"  not raised: {rule.describe()}")
+        for item in _unattached_closes(check.not_raised, r.closed):
+            print(f"  closed {item.id} ({item.verdict} {item.new_id} vs {item.existing_id}): "
+                  f"{item.close_reason}")
         for item in r.opened + ([r.unchecked] if r.unchecked else []):
             print(f"  {item.describe()}")
+            if item.kind != "unchecked":
+                if ledger is None:
+                    ledger, cache, view = resolutions.load(cfg), {}, load_view(cfg)
+                for line in history_lines(cfg, item, view, ledger, cache):
+                    print(f"    {line}")
             left_open = True
     return left_open
 
@@ -484,14 +514,14 @@ def _cmd_check(cfg, args) -> int:
         recorded = check_findings(cfg, args.ids or None, client_factory=JevClient)
         if not recorded:
             print("kblam check: every finding has been checked at its current fingerprint")
-    return EXIT_INVALID if _print_checks("check", recorded) else EXIT_OK
+    return EXIT_INVALID if _print_checks(cfg, "check", recorded) else EXIT_OK
 
 
 def _cmd_audit(cfg, args) -> int:
     recorded = audit(cfg, client_factory=JevClient)
     if not recorded:
         print("kblam audit: every candidate pair and revision question has a cached answer")
-    return EXIT_INVALID if _print_checks("audit", recorded) else EXIT_OK
+    return EXIT_INVALID if _print_checks(cfg, "audit", recorded) else EXIT_OK
 
 
 def _cmd_resolve(cfg, args) -> int:
@@ -667,7 +697,7 @@ def _cmd_items(cfg, args) -> int:
     from kblam import items
 
     view = load_view(cfg)
-    lines = [] if args.reworded or args.stats else items.listing_lines(items.open_items(cfg, view))
+    lines = [] if args.reworded or args.stats else items.listing_lines(cfg, items.open_items(cfg, view), view)
     if args.reworded:
         lines += items.reworded_lines(items.reworded(cfg, view))
     if args.stats:

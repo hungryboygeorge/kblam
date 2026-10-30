@@ -8,21 +8,23 @@ import json
 import os
 import re
 from contextlib import contextmanager
+from datetime import datetime, timezone
 
 import httpx2
 import pytest
 
-from kblam import cli, jev_prompts, writes
-from kblam.check import Similarity, parse_policy, scopes_overlap, select_candidates, tokens
+from kblam import cli, jev_prompts, review, writes
+from kblam.check import CheckResult, Similarity, Verdict, parse_policy, scopes_overlap, select_candidates, tokens
 from kblam.config import ConfigError
 from kblam.jev import JevClient
-from kblam.review import load_items
+from kblam.review import ReviewItem, load_items
 from kblam.store import edit_finding, put
 from kblam.treehash import read_recorded
 from kblam.view import load_view
 
 from conftest import DEFAULT_PROMPT_ID, KBLAM_TOML, NO_EMBEDDINGS, PROMPT_TOML, finding_text
 from test_jev import JEV_TOML, KEY, SERVED
+from test_rm_renumber import commit_all, git, needs_git, no_outer_git  # noqa: F401 (no_outer_git: fixture)
 
 # The fixtures' prompt is the template's default (PROMPT_TOML), so its thresholds carry that id.
 THRESHOLDS = """
@@ -960,6 +962,228 @@ def test_no_thresholds_means_no_requests(kb):
                  client_factory=lambda cfg: JevClient(cfg, transport=httpx2.MockTransport(fake)))
     assert result.ok and result.unchecked is None and fake.requests == []
     assert not result.check.jev_enabled
+
+
+# --- M6.12: review.jsonl is a log, a re-raised pair shows its history, and either direction closes ---
+
+
+EDITED = "Motor speed stops drifting after about ninety seconds of warm-up."
+RESOLVED_REASON = "the warm-up figures are measured on different runs"
+
+
+def linked(kb, finding_id: str, target: str):
+    """`kblam edit` a finding with `target` added to its depends_on, staged and ready to put."""
+    staged = edit_finding(kb.cfg, finding_id)
+    text = staged.read_text(encoding="utf-8")
+    staged.write_text(text.replace("verified: 2026-09-22\n",
+                                   f"verified: 2026-09-22\ndepends_on: {{{target}: null}}\n"),
+                      encoding="utf-8", newline="\n")
+    return staged
+
+
+def rewrite_claim(kb, finding_id: str, old: str, new: str):
+    staged = edit_finding(kb.cfg, finding_id)
+    text = staged.read_text(encoding="utf-8")
+    assert old in text
+    staged.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
+    return staged
+
+
+def unlinked(kb, finding_id: str):
+    """`kblam edit` a finding with its depends_on line removed; put stamps a value onto it."""
+    staged = edit_finding(kb.cfg, finding_id)
+    text = "".join(line for line in staged.read_text(encoding="utf-8").splitlines(keepends=True)
+                   if not line.startswith("depends_on:"))
+    staged.write_text(text, encoding="utf-8", newline="\n")
+    return staged
+
+
+def restates_item(kb) -> str:
+    kb.add("F-0001", "motor", E1)
+    kb.fake.relations[(E1, N)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(kb, "put", str(stage(kb, "F-0002", "drift", N))) == 0
+    item_id, = open_ids(kb)
+    return item_id
+
+
+def test_a_re_raised_item_keeps_the_closed_line_and_resolve_closes_the_open_one(jkb, capsys):
+    item_id = restates_item(jkb)
+    capsys.readouterr()
+    assert run(jkb, "put", str(linked(jkb, "F-0002", "F-0001"))) == 0  # the link closes it
+    assert open_ids(jkb) == []
+    capsys.readouterr()
+    assert run(jkb, "put", str(unlinked(jkb, "F-0002"))) == 0
+
+    closed, opened = load_items(jkb.cfg)
+    assert [(closed.id, closed.status), (opened.id, opened.status)] == [(item_id, "closed"), (item_id, "open")]
+    assert closed.close_reason.startswith("not raised any more: F-0002 lists F-0001 in depends_on")
+    assert f"kblam put: review {item_id} restates_and_extends F-0002 vs F-0001" in capsys.readouterr().out
+    assert run(jkb, "items") == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out == [opened.describe(),
+                   "kblam items: 1 open item(s) (1 review); open review and unchecked items fail kblam validate, "
+                   "rejected ones do not"]
+
+    assert run(jkb, "resolve", item_id, "--distinct", RESOLVED_REASON) == 0
+    assert f"kblam resolve: closed {item_id} (restates_and_extends F-0002 vs F-0001): distinct: " \
+           f"{RESOLVED_REASON}" in capsys.readouterr().out
+    assert [(i.id, i.status, i.close_reason) for i in load_items(jkb.cfg)] == [
+        (item_id, "closed", closed.close_reason), (item_id, "closed", f"distinct: {RESOLVED_REASON}")]
+    assert run(jkb, "items", "--stats") == 0  # each close is one event: both lines count
+    assert ("restates_and_extends (review): rejected items 0 closed (0 distinct, 0 otherwise), review items 2 "
+            "closed (1 distinct, 1 otherwise)") in capsys.readouterr().out
+    assert run(jkb, "validate") == 0
+
+
+def test_a_closed_item_edited_away_and_re_raised_keeps_both_lines(jkb):
+    item_id = restates_item(jkb)
+    assert run(jkb, "put", str(rewrite_claim(jkb, "F-0002", N, EDITED))) == 0
+    closed, = load_items(jkb.cfg)
+    assert (closed.id, closed.status, closed.close_reason) == (item_id, "closed", "F-0002 changed")
+    assert run(jkb, "put", str(rewrite_claim(jkb, "F-0002", EDITED, N))) == 0
+    first, second = load_items(jkb.cfg)
+    assert (first.id, first.status, first.close_reason) == (item_id, "closed", "F-0002 changed")
+    assert (second.id, second.status) == (item_id, "open")
+
+
+def test_a_closed_unchecked_item_is_kept_when_the_same_fingerprint_is_unchecked_again(jkb, monkeypatch):
+    jkb.add("F-0001", "motor", E1)
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    unchecked = do_put(jkb, stage(jkb, "F-0002", "drift", N)).unchecked
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    assert run(jkb, "check", "F-0002") == 0  # every answer arrived: the item closes as checked
+    moved = "The motor reaches steady output after 95 seconds of warm-up."
+    assert run(jkb, "put", str(rewrite_claim(jkb, "F-0001", E1, moved))) == 0  # the pair needs a new answer
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    assert run(jkb, "check", "F-0002") == 1  # Jev is unreachable again, at F-0002's same fingerprint
+    first, second = load_items(jkb.cfg)
+    assert [(first.id, first.status, first.close_reason), (second.id, second.status)] == [
+        (unchecked.id, "closed", "checked"), (unchecked.id, "open")]
+
+
+def test_recording_a_review_item_over_an_open_item_of_another_kind_closes_it(kb):
+    kb.add("F-0001", "motor", E1)
+    kb.add("F-0002", "drift", N)
+    view = load_view(kb.cfg)
+    fps = review.current_fingerprints(view)
+    verdict = Verdict("restates_and_extends", "review", "F-0002", fps["F-0002"], "F-0001", fps["F-0001"], "m")
+    previous = review.rejected_item(verdict)  # the ID does not carry the kind: same ID, other kind
+    review.save_items(kb.cfg, [previous])
+    result = CheckResult("F-0002", fps["F-0002"], "check", "bm25 (test)", verdicts=[verdict])
+    review.record(kb.cfg, view, [result], reject_as_review=True)
+    closed, opened = load_items(kb.cfg)
+    assert (closed.id, closed.kind, closed.status, closed.close_reason) == (
+        previous.id, "rejected", "closed",
+        f"superseded by a re-put at {fps['F-0002'][:12]}, never adjudicated")
+    assert (opened.id, opened.kind, opened.status) == (previous.id, "review", "open")
+
+
+def test_an_empty_record_keeps_duplicate_closed_lines(kb):
+    kb.add("F-0001", "motor", E1)
+    closed = ReviewItem("R-00000001", "review", "closed", "F-0002", "00000000000a", "F-0001", "00000000000b",
+                        "restates_and_extends", message="m", created="t", closed="t",
+                        close_reason="distinct: one reason")
+    review.save_items(kb.cfg, [closed, closed])
+    review.record(kb.cfg, load_view(kb.cfg), [], reject_as_review=False)
+    assert load_items(kb.cfg) == [closed, closed]
+
+
+def test_a_put_of_the_other_finding_closes_the_item_that_lists_it(jkb, capsys):
+    item_id = restates_item(jkb)
+    capsys.readouterr()
+    assert run(jkb, "put", str(linked(jkb, "F-0001", "F-0002"))) == 0  # the other direction: same pair
+    out = capsys.readouterr().out
+    assert (f"kblam put: closed {item_id} (restates_and_extends F-0002 vs F-0001): not raised any more: "
+            f"F-0001 lists F-0002 in depends_on, so it is meant to build on F-0002") in out
+    assert open_ids(jkb) == []
+    assert run(jkb, "validate") == 0
+
+
+def test_the_reported_rule_keeps_the_items_own_direction(jkb):
+    configure_reported(jkb)
+    jkb.add("F-0001", "motor", E1)  # not reported
+    jkb.fake.relations[(E1, N2)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(jkb, "put", str(stage_reported(jkb, "F-0002", N2))) == 0  # F-0002 is reported
+    item_id, = open_ids(jkb)
+    assert run(jkb, "check", "F-0001") == 0  # the reverse direction would say F-0002 is reported
+    assert open_ids(jkb) == [item_id]
+
+
+def test_a_pair_never_resolved_prints_no_history(jkb, capsys):
+    assert restates_item(jkb)
+    assert "earlier:" not in capsys.readouterr().out
+
+
+def resolved_pair_in_git(jkb) -> str:
+    """A resolved restates item, with F-0001 and F-0002 and the resolution committed; the item's ID."""
+    git(jkb, "init", "-q")
+    item_id = restates_item(jkb)
+    commit_all(jkb, "F-0001 and F-0002")
+    assert run(jkb, "resolve", item_id, "--distinct", RESOLVED_REASON) == 0
+    commit_all(jkb, "resolve the restates item")
+    return item_id
+
+
+@needs_git
+def test_a_re_raised_pair_shows_the_earlier_resolution_and_the_changed_claim(jkb, capsys):
+    resolved_pair_in_git(jkb)
+    jkb.fake.relations[(E1, N2)] = ("restates_and_extends", 0.60, 0.70)
+    capsys.readouterr()
+    assert run(jkb, "put", str(rewrite_claim(jkb, "F-0002", N, N2))) == 0
+    out = capsys.readouterr().out.splitlines()
+    item, = open_ids(jkb)
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    at = next(i for i, line in enumerate(out) if line.startswith(f"kblam put: review {item} "))
+    assert out[at + 1:at + 4] == [
+        f"kblam put:   earlier: F-0002 and F-0001 were resolved as distinct on {today} (UTC): "
+        f"\"{RESOLVED_REASON}\"",
+        f"kblam put:   F-0002 claim then: \"{N}\"",
+        f"kblam put:   F-0002 claim now: \"{N2}\""]  # F-0001's claim and scope did not change
+
+    assert run(jkb, "check", "F-0002") == 1  # the item is still open
+    out = capsys.readouterr().out.splitlines()
+    at = next(i for i, line in enumerate(out) if line.startswith(f"  review {item} "))
+    assert out[at + 1] == (f"    earlier: F-0002 and F-0001 were resolved as distinct on {today} (UTC): "
+                           f"\"{RESOLVED_REASON}\"")
+    assert out[at + 2] == f"    F-0002 claim then: \"{N}\""
+    assert run(jkb, "items") == 0
+    assert (f"  earlier: F-0002 and F-0001 were resolved as distinct on {today} (UTC): \"{RESOLVED_REASON}\""
+            ) in capsys.readouterr().out
+
+
+@needs_git
+def test_a_resolved_version_never_committed_is_not_in_the_history_of_head(jkb, capsys):
+    git(jkb, "init", "-q")
+    jkb.add("F-0001", "motor", E1)
+    commit_all(jkb, "F-0001")
+    jkb.fake.relations[(E1, N)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", N))) == 0  # F-0002 is never committed
+    item_id, = open_ids(jkb)
+    assert run(jkb, "resolve", item_id, "--distinct", RESOLVED_REASON) == 0
+    jkb.fake.relations[(E1, N2)] = ("restates_and_extends", 0.60, 0.70)
+    capsys.readouterr()
+    assert run(jkb, "put", str(rewrite_claim(jkb, "F-0002", N, N2))) == 0
+    assert ("kblam put:   F-0002 claim then: not in the history of HEAD (that version was never committed)"
+            ) in capsys.readouterr().out
+
+
+@needs_git
+def test_a_git_failure_shows_the_unknown_line_and_leaves_the_exit_status(jkb, capsys, monkeypatch):
+    import kblam.store as store
+
+    resolved_pair_in_git(jkb)
+
+    def unavailable(*args, **kwargs):
+        raise store.GitUnavailable("git log took longer than 10s")
+
+    monkeypatch.setattr(store, "claim_at_state", unavailable)
+    jkb.fake.relations[(E1, N2)] = ("restates_and_extends", 0.60, 0.70)
+    capsys.readouterr()
+    assert run(jkb, "put", str(rewrite_claim(jkb, "F-0002", N, N2))) == 0
+    out = capsys.readouterr().out
+    assert ("kblam put:   F-0002 claim then: unknown, because git could not be read "
+            "(git log took longer than 10s)") in out
+    assert f"kblam put:   F-0002 claim now: \"{N2}\"" in out
 
 
 # --- opt-in live test ---------------------------------------------------------------------------

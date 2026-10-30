@@ -280,6 +280,7 @@ def _upgrade_items(cfg: Config, view, readable: dict[str, Finding], staged: dict
     staged file) moves to v2 fingerprints and takes the ID a check would give it now. The other open review
     and unchecked items close as their finding changed since they were raised, as they would have under v1
     (review.reconcile); a rejected one stays open until a put of its finding closes it (SPEC §6.4).
+    Of two open lines a re-key gives one ID, the later one stays open and the earlier closes as superseded.
     `items` is every item in review.jsonl."""
     separator = cfg.scope_separator
     touched = False
@@ -304,9 +305,17 @@ def _upgrade_items(cfg: Config, view, readable: dict[str, Finding], staged: dict
             result.items_rekeyed.append((item.id, new_id))
             item.id = new_id
         touched = True
-    was_open = {item.id for item in items if item.open}
+    was_open = {id(item) for item in items if item.open}
+    seen: dict[str, review.ReviewItem] = {}
+    for item in items:  # a re-key can give two open lines one ID (M6.12): the later line is the open one
+        if not item.open:
+            continue
+        earlier = seen.get(item.id)
+        if earlier is not None:
+            earlier.close(f"superseded by a re-put at {item.new_fp[:12]}, never adjudicated")
+        seen[item.id] = item
     review.reconcile(items, review.current_fingerprints(view))
-    result.items_closed = [item.id for item in items if item.id in was_open and not item.open]
+    result.items_closed = [item.id for item in items if id(item) in was_open and not item.open]
     if touched or result.items_closed:
         review.save_items(cfg, items)
 
