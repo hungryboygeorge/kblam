@@ -304,7 +304,9 @@ def test_use_review_all_stages_each_uncovered_excerpt_and_prints_the_next_steps(
         "  F-0003 excerpt 1: covered by checked-use-0001, which is approved and current\n"
         "  F-0004 excerpt 1: checked-use-0002 names it and is open; an agent other than its proponent "
         "(researcher-a) approves it: kblam review list --open prints its digest D, then kblam review "
-        "decide checked-use-0002 --status approved --by NAME --reason TEXT --expect D\n"
+        "decide checked-use-0002 --status approved --by NAME --reason TEXT --expect D (if kblam review "
+        "list --open shows it stale, run kblam review rebind checked-use-0002 --by NAME --reason TEXT "
+        "--expect D first)\n"
         f"  F-0005 excerpt 1: already staged at {handmade}; fill it and put it as below\n"
         "kblam use review-all: 3 warning(s) for source-challenge-0001 need no use (a line range that "
         "only overlaps the challenged lines, or a mention in evidence or prose); kblam challenge uses "
@@ -354,6 +356,79 @@ def test_use_review_all_with_repeated_finding_flags_restricts_the_run(kb, source
     assert capsys.readouterr().err == (
         "kblam use review-all: F-0009 has no excerpt source-challenge-0001 affects; kblam challenge "
         "uses source-challenge-0001 lists what it affects\n")
+
+
+def test_use_review_all_survives_a_failed_allocation_receipt(kb, source_repo, capsys, monkeypatch):
+    """R3 receipt first: a receipt write that fails before the staged file names the path it could not
+    write, stages nothing for that pair, and leaves a rerun of the printed step able to stage both
+    pairs; each staged file then puts."""
+    install_record(kb, "source-challenge", sc(source_repo))
+    kb.add("F-0001", "ratio", "The two sensor curve types agree to about 0.1% on line 0.",
+           body=quoted(f"{TRACE}:3", LINE3))
+    kb.add("F-0002", "ratio", "The capture device records twelve-bit samples at the documented rate.",
+           body=quoted(f"{TRACE}:3", LINE3))
+    accept_tree(kb, capsys)
+    real = review_stage.receipts.write_allocation
+    calls = []
+
+    def failing(cfg, rec_id, payload):
+        calls.append(rec_id)
+        if len(calls) == 1:
+            raise OSError(28, "No space left on device")
+        return real(cfg, rec_id, payload)
+
+    monkeypatch.setattr(review_stage.receipts, "write_allocation", failing)
+    assert run(kb, "use", "review-all", "source-challenge-0001", "--by", "reviewer-a",
+               "--proponent", "researcher-a") == 1
+    first = kb.root / STAGING / "checked-use-0001.yaml"
+    second = kb.root / STAGING / "checked-use-0002.yaml"
+    assert capsys.readouterr().err == (
+        f"kblam use review-all: staged 0 of 2 checked uses for source-challenge-0001, then could not "
+        f"write {first} (No space left on device); the staged ones are complete drafts: run kblam use "
+        f"review-all source-challenge-0001 again with the same options to stage the rest (it skips the "
+        f"ones already staged)\n")
+    assert not first.exists()
+    assert not (kb.root / RECEIPTS / "checked-use-0001.json").exists()
+
+    # D49: the printed step, run in that state, stages both pairs, and each staged file puts.
+    assert run(kb, "use", "review-all", "source-challenge-0001", "--by", "reviewer-a",
+               "--proponent", "researcher-a") == 0
+    assert [first.is_file(), second.is_file()] == [True, True]
+    for path in (first, second):
+        fill(path, **cu_fields())
+        assert run(kb, "put", str(path)) == 0
+        capsys.readouterr()
+
+
+def test_the_open_rows_rebind_step_repairs_a_stale_use(kb, source_repo, capsys):
+    """D49 for the open row's added step: after the finding an open use names is edited, `review list
+    --open` shows the use stale; the rebind the row names runs, then the decide it names runs."""
+    install_record(kb, "source-challenge", sc(source_repo))
+    kb.add("F-0001", "ratio", CLAIM, body=quoted(f"{TRACE}:3", LINE3))
+    install_record(kb, "checked-use", use(kb, status="open"))
+    accept_tree(kb, capsys)
+    kb.add("F-0001", "ratio", "The two sensor curve types agree to about 0.1% on line 0.",
+           body=quoted(f"{TRACE}:3", LINE3))     # the finding changed: the open use is stale now
+
+    assert run(kb, "use", "review-all", "source-challenge-0001", "--by", "reviewer-a",
+               "--proponent", "researcher-a") == 0
+    assert ("(if kblam review list --open shows it stale, run kblam review rebind checked-use-0001 "
+            "--by NAME --reason TEXT --expect D first)") in capsys.readouterr().out
+
+    assert run(kb, "review", "list", "--open") == 0
+    line = capsys.readouterr().out.splitlines()[0]
+    assert line.startswith("checked-use-0001 use open ") and line.endswith(" stale")
+    assert run(kb, "review", "rebind", "checked-use-0001", "--by", "reviewer-b", "--reason",
+               "the finding changed but the excerpt it cites did not",
+               "--expect", line.split()[3]) == 0
+    capsys.readouterr()
+
+    assert run(kb, "review", "list", "--open") == 0
+    line = capsys.readouterr().out.splitlines()[0]
+    assert line.endswith(" current")
+    assert run(kb, "review", "decide", "checked-use-0001", "--status", "approved", "--by",
+               "reviewer-c", "--reason", "the excerpt is used only for the printed bytes",
+               "--expect", line.split()[3]) == 0
 
 
 def test_the_steps_use_review_all_prints_clear_k14(kb, source_repo, capsys):

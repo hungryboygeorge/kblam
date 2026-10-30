@@ -114,8 +114,9 @@ def challenge_new(cfg: Config, source_path: str, lines: tuple[int, int], by: str
     the pin found (gitpin.auto_pin without --rev, gitpin.blob_at_rev with) or all null, snapshot null,
     assertion: {lines: [A, B], text: lines A-B of the LF text joined without a final newline, sha256: of
     that text's UTF-8, occurrence: from assertion_match}}; `proposition` "", `scope` [],
-    `classification` "", `basis` [], `usable` "", `limits` "", `linked_findings` []. Then the
-    allocation receipt (receipts.write_allocation):
+    `classification` "", `basis` [], `usable` "", `limits` "", `linked_findings` []. The allocation
+    receipt (receipts.write_allocation) is written first, then the staged file, so a failed staging
+    leaves only a numbering gap:
     {"id", "created" (ISO string), "creator", "source": the six reference keys as written,
      "captured": {"lines": [A, B], "text": the captured text}}.
     review_write.put_record checks a first put against exactly this receipt.
@@ -157,11 +158,11 @@ def challenge_new(cfg: Config, source_path: str, lines: tuple[int, int], by: str
                 "status": "open", "source": source, "proposition": "", "scope": [],
                 "classification": "", "basis": [], "usable": "", "limits": "",
                 "linked_findings": [], "decisions": []}
-        staged = _stage(cfg, "source-challenge", rec_id, data)
         receipts.write_allocation(cfg, rec_id, {
             "id": rec_id, "created": today.isoformat(), "creator": by,
             "source": {key: source[key] for key in records.REF_KEYS},
             "captured": {"lines": [first, last], "text": captured}})
+        staged = _stage(cfg, "source-challenge", rec_id, data)
     return staged
 
 
@@ -269,11 +270,11 @@ def task_new(cfg: Config, finding_id: str, kind: str, by: str, proponent: str) -
                 "claim_fingerprint": printed, "base_file_sha256": digest, "question": "", "method": "",
                 "outcomes": {key: "" for key in records.OUTCOME_KEYS}, "controls": [], "stop": "",
                 "expected_evidence": [], "decisions": []}
-        staged = _stage(cfg, "claim-task", rec_id, data)
         receipts.write_allocation(cfg, rec_id, {
             "id": rec_id, "created": today.isoformat(), "creator": by, "proponent": proponent,
             "kind": kind, "finding": finding_id, "claim_fingerprint": printed,
             "base_file_sha256": digest})
+        staged = _stage(cfg, "claim-task", rec_id, data)
     return staged
 
 
@@ -355,8 +356,8 @@ def use_review(cfg: Config, challenge_id: str, finding_id: str, ordinal: int, by
         rec_id = allocate_record_id(cfg, "checked-use")
         data, allocation = _use_record(cfg, info, challenge_id, finding_id, finding, match, by,
                                        proponent, rec_id, _today())
-        staged = _stage(cfg, "checked-use", rec_id, data)
         receipts.write_allocation(cfg, rec_id, allocation)
+        staged = _stage(cfg, "checked-use", rec_id, data)
     return staged
 
 
@@ -424,9 +425,11 @@ def use_review_all(cfg: Config, challenge_id: str, by: str, proponent: str,
     with writes.locked(cfg, "use review-all", mutating=False):
         view = load_view(cfg)
         reader = SourceReader(cfg, view)
-        _rec, info = _use_challenge(
-            cfg, view, reader, challenge_id,
-            retry=f"kblam use review-all {challenge_id} --by {by} --proponent {proponent}")
+        retry = (f"kblam use review-all {challenge_id} --by {_shell_word(by)} --proponent "
+                 f"{_shell_word(proponent)}")
+        for finding_id in dict.fromkeys(wanted):
+            retry += f" --finding {finding_id}"
+        _rec, info = _use_challenge(cfg, view, reader, challenge_id, retry=retry)
         relations = k14.challenge_relations(view, reader, challenge_id)
         if wanted:
             excerpt_findings = {relation.finding for relation in relations
@@ -476,15 +479,18 @@ def use_review_all(cfg: Config, challenge_id: str, by: str, proponent: str,
             data, allocation = _use_record(cfg, info, challenge_id, relation.finding, finding, match,
                                            by, proponent, rec_id, today)
             path = cfg.review_staging_dir / f"{rec_id}.yaml"
+            existed = path.exists()
             try:
-                _stage(cfg, "checked-use", rec_id, data)
                 receipts.write_allocation(cfg, rec_id, allocation)
+                _stage(cfg, "checked-use", rec_id, data)
             except OSError as exc:
+                if not existed:
+                    path.unlink(missing_ok=True)     # a partial staged file this run created
                 raise StoreError(
                     f"staged {len(staged)} of {len(to_stage)} checked uses for {challenge_id}, then "
-                    f"could not write {path} ({exc.strerror or exc}); the staged ones are complete "
-                    f"drafts: run kblam use review-all {challenge_id} again with the same options to "
-                    f"stage the rest (it skips the ones already staged)") from exc
+                    f"could not write {exc.filename or path} ({exc.strerror or exc}); the staged ones "
+                    f"are complete drafts: run kblam use review-all {challenge_id} again with the same "
+                    f"options to stage the rest (it skips the ones already staged)") from exc
             staged.append(StagedUse(path=path, finding=relation.finding, ordinal=relation.ordinal,
                                     relation=relation.relation))
         batch = UseBatch(staged=tuple(staged), covered=tuple(covered), open=tuple(open_rows),
@@ -514,7 +520,9 @@ def format_use_batch(batch: UseBatch, challenge_id: str) -> str:
         out += [f"  {row.finding} excerpt {row.ordinal}: {row.use} names it and is open; an agent other "
                 f"than its proponent{f' ({row.proponent})' if row.proponent else ''} approves it: kblam "
                 f"review list --open prints its digest D, then kblam review decide {row.use} --status "
-                f"approved --by NAME --reason TEXT --expect D" for row in batch.open]
+                f"approved --by NAME --reason TEXT --expect D (if kblam review list --open shows it "
+                f"stale, run kblam review rebind {row.use} --by NAME --reason TEXT --expect D first)"
+                for row in batch.open]
         out += [f"  {row.finding} excerpt {row.ordinal}: already staged at {row.path}; fill it and put "
                 f"it as below" for row in batch.staged_already]
     if not handled and not batch.staged:

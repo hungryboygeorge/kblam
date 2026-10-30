@@ -942,7 +942,9 @@ def test_use_review_all_lists_covered_open_and_staged_rows_on_a_second_run(kb, s
         "  F-0003 excerpt 1: covered by checked-use-0001, which is approved and current",
         "  F-0004 excerpt 1: checked-use-0002 names it and is open; an agent other than its proponent "
         "(researcher-a) approves it: kblam review list --open prints its digest D, then kblam review "
-        "decide checked-use-0002 --status approved --by NAME --reason TEXT --expect D",
+        "decide checked-use-0002 --status approved --by NAME --reason TEXT --expect D (if kblam review "
+        "list --open shows it stale, run kblam review rebind checked-use-0002 --by NAME --reason TEXT "
+        "--expect D first)",
         f"  F-0001 excerpt 1: already staged at {first.staged[0].path}; fill it and put it as below",
         f"  F-0002 excerpt 1: already staged at {first.staged[1].path}; fill it and put it as below",
         f"  F-0005 excerpt 1: already staged at {handmade}; fill it and put it as below",
@@ -1018,6 +1020,30 @@ def test_use_review_all_needs_a_confirmed_challenge(kb, source_repo):
         "it; otherwise no use is needed")
 
 
+def test_use_review_all_names_the_finding_flags_to_run_again(kb, source_repo):
+    """The run-again command a damaged challenge's refusal prints carries the --finding flags the run
+    was given, once each and in their order, so running it stages the same pairs."""
+    installed(kb, "source-challenge", sc(source_repo))
+    add_finding(kb, "3", LINE3, fid="F-0001")
+    add_finding(kb, "3", LINE3, fid="F-0002")
+    path = f"{SC_DIR}/source-challenge-0001.yaml"
+    sound = (kb.root / path).read_bytes()
+    kb.write(path, "- not a mapping\n")
+
+    with pytest.raises(StoreError) as exc:
+        review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-b", "researcher-a",
+                                    findings=("F-0002", "F-0001", "F-0002"))
+    assert str(exc.value) == (
+        f"{path} did not parse (not a YAML mapping); run kblam validate and do what its line for {path} "
+        f"says; once it is fixed, run kblam use review-all source-challenge-0001 --by reviewer-b "
+        f"--proponent researcher-a --finding F-0002 --finding F-0001 again")
+
+    (kb.root / path).write_bytes(sound)                    # the fix its line names, run
+    batch = review_stage.use_review_all(kb.cfg, "source-challenge-0001", "reviewer-b", "researcher-a",
+                                        findings=("F-0002", "F-0001"))
+    assert [row.finding for row in batch.staged] == ["F-0001", "F-0002"]    # the command it prints, run
+
+
 def test_an_interrupted_use_review_all_names_what_it_staged_and_the_rest(kb, source_repo, monkeypatch):
     installed(kb, "source-challenge", sc(source_repo))
     add_finding(kb, "3", LINE3, fid="F-0001")
@@ -1043,13 +1069,16 @@ def test_an_interrupted_use_review_all_names_what_it_staged_and_the_rest(kb, sou
     assert (path.parent / "checked-use-0001.yaml").is_file()
     assert (kb.root / RECEIPTS / "checked-use-0001.json").is_file()
     assert not path.exists()
-    assert not (kb.root / RECEIPTS / "checked-use-0002.json").exists()
+    assert (kb.root / RECEIPTS / "checked-use-0002.json").is_file()   # the receipt precedes the file
 
-    # D49: the printed step, run in that state, stages only the rest.
+    # D49: the printed step, run in that state, stages only the rest. The receipt the failed staging
+    # left behind keeps its number, so the rest gets the next free one.
     assert cli.main(["--root", str(kb.root), "use", "review-all", "source-challenge-0001", "--by",
                      "reviewer-a", "--proponent", "researcher-a"]) == 0
-    assert path.is_file()
-    assert (kb.root / RECEIPTS / "checked-use-0002.json").is_file()
+    third = kb.root / STAGING / "checked-use-0003.yaml"
+    assert third.is_file()
+    assert (kb.root / RECEIPTS / "checked-use-0003.json").is_file()
+    assert not path.exists()
 
 
 def test_an_open_use_with_no_proponent_drops_the_parenthetical():
@@ -1057,7 +1086,9 @@ def test_an_open_use_with_no_proponent_drops_the_parenthetical():
     text = review_stage.format_use_batch(batch, "source-challenge-0001")
     assert ("  F-0001 excerpt 1: checked-use-0009 names it and is open; an agent other than its "
             "proponent approves it: kblam review list --open prints its digest D, then kblam review "
-            "decide checked-use-0009 --status approved --by NAME --reason TEXT --expect D") in text
+            "decide checked-use-0009 --status approved --by NAME --reason TEXT --expect D (if kblam "
+            "review list --open shows it stale, run kblam review rebind checked-use-0009 --by NAME "
+            "--reason TEXT --expect D first)") in text
 
 
 def test_use_review_all_says_when_nothing_needs_a_use(kb, source_repo):
