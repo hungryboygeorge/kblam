@@ -236,6 +236,19 @@ def test_blob_at_rev_refuses_a_directory_at_the_commit(kb, source_repo):
     assert found.rel == "notes/folder" and found.commit == source_repo.head()
 
 
+def test_blob_at_rev_refuses_a_symlink_at_the_commit(kb, source_repo):
+    """Mode 120000 is a blob entry, not a file a challenge could install against. The entry goes
+    straight into the index, so this needs no symlink right on Windows."""
+    oid = subprocess.run(["git", "-C", str(source_repo.root), "hash-object", "-w", "--stdin"],
+                         input=TRACE_PATH.encode("ascii"), capture_output=True,
+                         check=True).stdout.decode("ascii").strip()
+    source_repo.git("update-index", "--add", "--cacheinfo", f"120000,{oid},{TRACE_PATH}")
+    source_repo.git("commit", "-q", "-m", "symlink")
+    found = gitpin.blob_at_rev(kb.cfg, kb.root / source_repo.kb_path(), "HEAD")
+    assert found.problem == "not_a_file"
+    assert found.rel == TRACE_PATH and found.commit == source_repo.head()
+
+
 def test_blob_at_rev_is_read_only(kb, source_repo):
     before = source_repo.snapshot()
     assert gitpin.blob_at_rev(kb.cfg, kb.root / source_repo.kb_path(), "HEAD").problem == ""

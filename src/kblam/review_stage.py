@@ -102,11 +102,11 @@ def challenge_new(cfg: Config, source_path: str, lines: tuple[int, int], by: str
 
     Without --rev the working file is read. With --rev COMMIT the file is read as committed at COMMIT in
     its own Git worktree (a hash, a branch, a tag or HEAD~N): gitpin.blob_at_rev supplies the bytes, and
-    the working file may differ, be missing, or be a directory. It refuses a path in no worktree, a
-    worktree outside the repository, a rev that names no commit there, a path absent at that commit, and
-    a directory or submodule there. The assertion is captured from the blob's LF text and the digest is
-    the blob's, so the record pins the version the assertion was read at; gitpin.auto_pin is not
-    consulted.
+    the working file may differ or be missing. It refuses a directory in the working tree, a path in no
+    worktree, a worktree outside the repository, a rev that names no commit there, a path absent at that
+    commit, and a directory, symlink or submodule there. The assertion is captured from the blob's LF
+    text and the digest is the blob's, so the record pins the version the assertion was read at;
+    gitpin.auto_pin is not consulted.
 
     Writes the record: `source` = {path as given with `\\` turned to `/` and a leading `./` dropped,
     sha256 of the raw bytes read (the working file's, or the blob's with --rev), repo/commit/blob from
@@ -127,8 +127,13 @@ def challenge_new(cfg: Config, source_path: str, lines: tuple[int, int], by: str
             digest = sha256_hex(raw)
             pin = gitpin.auto_pin(cfg, source_path, digest)
         else:
-            found = gitpin.blob_at_rev(cfg, _source_target(cfg, source_path), rev)
-            refusal = _rev_refusal(source_path, rev, found)
+            target = _source_target(cfg, source_path)
+            if target.is_dir():
+                raise StoreError(f"{source_path} is a directory in the working tree, so a challenge on "
+                                 f"the file it was at {rev} could not be installed; challenge the file "
+                                 f"that holds the assertion")
+            found = gitpin.blob_at_rev(cfg, target, rev)
+            refusal = _rev_refusal(source_path, rev, found, target.is_file())
             if refusal is not None:
                 raise StoreError(refusal)
             raw, digest, pin = found.data, sha256_hex(found.data), found.pin
@@ -597,26 +602,47 @@ def _source_target(cfg: Config, source_path: str) -> Path:
     return target
 
 
-def _rev_refusal(source_path: str, rev: str, found: gitpin.RevBlob) -> str | None:
-    """The refusal for a `--rev` read that found no blob, naming the step that fixes it, or None."""
+# Every character a plain git path, rev or folder name uses: a word of only these prints as it is.
+_SHELL_SAFE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/@%+=:,~-")
+
+
+def _shell_word(word: str) -> str:
+    """`word` as one POSIX shell word in a printed command: unchanged when every character is in
+    [A-Za-z0-9._/@%+=:,~-], else single-quoted, a `'` inside written as `'\\''`."""
+    if word and all(char in _SHELL_SAFE for char in word):
+        return word
+    return "'" + word.replace("'", "'\\''") + "'"
+
+
+def _rev_refusal(source_path: str, rev: str, found: gitpin.RevBlob, working: bool) -> str | None:
+    """The refusal for a `--rev` read that found no blob, naming the step that fixes it, or None.
+    `working` says whether the working file exists; without one there is no step left to name, so the
+    message says to leave it as it is. Every command it prints is quoted with _shell_word."""
     where = "this repository" if found.repo == "." else found.repo
     if found.problem == "no_worktree":
-        return (f"{source_path} is not in a Git repository, so there is no commit {rev} to read it from; "
-                f"run kblam challenge new without --rev to challenge the working file")
+        start = (f"{source_path} is not in a Git repository, so there is no commit {rev} to read it "
+                 f"from; ")
+        if working:
+            return start + "run kblam challenge new without --rev to challenge the working file"
+        return start + "there is no working file to challenge either, so leave it as it is and tell the user"
     if found.problem == "outside":
-        return (f"{source_path} is in the Git repository at {found.toplevel}, which is outside this "
-                f"repository, so kblam cannot pin it; run kblam challenge new without --rev to challenge "
-                f"the working file")
+        start = (f"{source_path} is in the Git repository at {found.toplevel}, which is outside this "
+                 f"repository, so kblam cannot pin it; ")
+        if working:
+            return start + "run kblam challenge new without --rev to challenge the working file"
+        return start + "there is no working file to challenge either, so leave it as it is and tell the user"
     if found.problem == "no_commit":
         return (f"{rev} names no commit in {where}, the Git repository that holds {source_path}; list its "
-                f"commits from the repository root with: git -C {found.repo} log --oneline -- {found.rel}")
+                f"commits from the repository root with: git -C {_shell_word(found.repo)} log --oneline "
+                f"--all -- {_shell_word(found.rel)}")
     if found.problem == "absent":
-        return (f"{source_path} does not exist at {rev} (commit {found.commit[:12]}) in {where}; list the "
-                f"commits that changed it from the repository root with: "
-                f"git -C {found.repo} log --oneline --all -- {found.rel}")
+        return (f"{source_path} does not exist at {rev} (commit {found.commit[:12]}) in {where} (Git "
+                f"compares paths case-sensitively, so check the path's case); list the commits that "
+                f"changed it from the repository root with: git -C {_shell_word(found.repo)} log "
+                f"--oneline --all -- {_shell_word(found.rel)}")
     if found.problem == "not_a_file":
         return (f"{source_path} is not a file at {rev} (commit {found.commit[:12]}): Git records a "
-                f"directory or a submodule there; challenge the file that holds the assertion")
+                f"directory, a symlink or a submodule there; challenge the file that holds the assertion")
     return None
 
 

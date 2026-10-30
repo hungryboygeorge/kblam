@@ -92,9 +92,9 @@ def _toplevel_in(directory: Path) -> Path | None:
     return Path(text).resolve() if text else None
 
 
-def _tree_entry(toplevel: Path, commit: str, rel: str) -> tuple[str, str] | None:
-    """The (object type, object ID) that `git ls-tree -z <commit> -- <rel>` maps `rel` to, or None when
-    that tree holds no entry there."""
+def _tree_entry(toplevel: Path, commit: str, rel: str) -> tuple[str, str, str] | None:
+    """The (mode, object type, object ID) that `git ls-tree -z <commit> -- <rel>` maps `rel` to, or None
+    when that tree holds no entry there. A symlink is a blob entry whose mode is `120000`."""
     done = _git(toplevel, "ls-tree", "-z", commit, "--", rel)
     if done.returncode:
         return None
@@ -103,16 +103,16 @@ def _tree_entry(toplevel: Path, commit: str, rel: str) -> tuple[str, str] | None
     fields = meta.split(b" ")
     if len(fields) != 3:
         return None
-    return fields[1].decode("ascii"), fields[2].decode("ascii")
+    return (fields[0].decode("ascii"), fields[1].decode("ascii"), fields[2].decode("ascii"))
 
 
 def _tree_blob(toplevel: Path, commit: str, rel: str) -> str | None:
     """The blob object ID that `git ls-tree -z <commit> -- <rel>` maps `rel` to, or None when that tree
     holds no blob there: no entry at all, a directory, or a submodule (an entry of type `commit`)."""
     found = _tree_entry(toplevel, commit, rel)
-    if found is None or found[0] != "blob":
+    if found is None or found[1] != "blob":
         return None
-    return found[1]
+    return found[2]
 
 
 def owning_worktree(path: Path) -> Path | None:
@@ -177,7 +177,7 @@ class RevBlob:
     """What blob_at_rev found. problem is "" when `pin` and `data` are set; otherwise one of
     "no_worktree" (the path is in no Git worktree), "outside" (its worktree is not at or below the
     repository root), "no_commit" (rev names no commit there), "absent" (the commit's tree has no entry
-    at the path), "not_a_file" (the entry is a directory or a submodule)."""
+    at the path), "not_a_file" (the entry is a directory, a symlink or a submodule)."""
     problem: str
     repo: str = ""        # the pin's repo value ("." for the repository itself), when the worktree is known
     toplevel: Path | None = None
@@ -208,8 +208,8 @@ def blob_at_rev(cfg: Config, target: Path, rev: str) -> RevBlob:
     found = _tree_entry(toplevel, commit, rel)
     if found is None:
         return RevBlob("absent", repo=repo or ".", toplevel=toplevel, rel=rel, commit=commit)
-    kind, oid = found
-    if kind != "blob":
+    mode, kind, oid = found
+    if kind != "blob" or mode == "120000":      # a directory, a submodule, or a symlink
         return RevBlob("not_a_file", repo=repo or ".", toplevel=toplevel, rel=rel, commit=commit)
     data = read_blob(toplevel, oid)
     if data is None:

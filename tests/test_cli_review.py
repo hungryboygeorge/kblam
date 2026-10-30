@@ -186,7 +186,7 @@ def test_challenge_new_rev_refuses_a_name_that_is_no_commit(kb, source_repo, cap
     assert capsys.readouterr().err == (
         "kblam challenge new: no-such-rev names no commit in resources/mx-docs, the Git repository "
         "that holds resources/mx-docs/notes/full-scan-trace.md; list its commits from the repository "
-        "root with: git -C resources/mx-docs log --oneline -- notes/full-scan-trace.md\n")
+        "root with: git -C resources/mx-docs log --oneline --all -- notes/full-scan-trace.md\n")
 
 
 def test_challenge_edit_stages_a_copy_with_its_edit_base_receipt(kb, source_repo, capsys):

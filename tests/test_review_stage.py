@@ -7,12 +7,14 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import shlex
+import shutil
 import subprocess
 
 import pytest
 
 from conftest import (KBLAM_TOML, NO_EMBEDDINGS, PROMPT_TOML, SOURCE_REPO, TRACE_PATH, TRACE_TEXT,
-                      dump_record, record_data)
+                      SourceRepo, dump_record, record_data)
 from kblam import cli, journal, k13, k14, matching, records, review_stage, writes
 from kblam.decisions import subject_digest
 from kblam.finding import fingerprint
@@ -307,9 +309,11 @@ V2_TEXT = TRACE_TEXT.replace(LINE3, V2_LINE3)
 
 def run_printed(message: str, kb) -> int:
     """The git command a refusal prints after "with: ", run from the repository root as D49 requires:
-    it must succeed in the state the message describes."""
+    it must succeed in the state the message describes. Split as a shell would, since a path with a
+    space is quoted."""
     command = message.split("with: ", 1)[1]
-    return subprocess.run(command.split(" "), cwd=kb.root, capture_output=True, check=False).returncode
+    return subprocess.run(shlex.split(command), cwd=kb.root, capture_output=True,
+                          check=False).returncode
 
 
 def test_rev_reads_the_lines_at_that_commit_and_pins_them(kb, source_repo):
@@ -348,16 +352,24 @@ def test_rev_head_on_a_dirty_file_pins_head(kb, source_repo):
         (SOURCE_REPO, source_repo.head(), source_repo.blob(TRACE_PATH))
 
 
-def test_rev_reads_the_blob_when_the_working_file_is_missing_or_a_directory(kb, source_repo):
+def test_rev_reads_the_blob_when_the_working_file_is_missing(kb, source_repo):
     (kb.root / TRACE).unlink()
     gone = staged(review_stage.challenge_new(kb.cfg, TRACE, (2, 2), "researcher-a", rev="HEAD"))
     assert gone["source"]["assertion"]["text"] == LINE2
     assert gone["source"]["commit"] == source_repo.head()
+
+
+def test_rev_refuses_a_directory_in_the_working_tree(kb, source_repo):
+    """The record could not be installed against a directory, whatever the commit holds, so this is
+    refused before git is asked anything."""
+    (kb.root / TRACE).unlink()
     (kb.root / TRACE).mkdir()
-    assert (kb.root / TRACE).is_dir()
-    folder = staged(review_stage.challenge_new(kb.cfg, TRACE, (2, 2), "researcher-a", rev="HEAD"))
-    assert folder["source"]["assertion"]["text"] == LINE2
-    assert folder["source"]["commit"] == source_repo.head()
+    message = (f"{TRACE} is a directory in the working tree, so a challenge on the file it was at HEAD "
+               f"could not be installed; challenge the file that holds the assertion")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, TRACE, (2, 2), "researcher-a", rev="HEAD")
+    assert str(exc.value) == message
+    assert_nothing_staged(kb, "source-challenge-0001")
 
 
 def test_rev_judges_binary_on_the_blob_not_the_working_file(kb, source_repo):
@@ -396,7 +408,7 @@ def test_rev_line_refusals_are_about_the_blob_s_text(kb, source_repo):
     assert str(exc.value) == "lines 2-5 are outside the source (it has 4 lines)"
 
 
-def test_rev_refuses_a_path_in_no_worktree(kb):
+def test_rev_refuses_a_path_in_no_worktree_when_the_working_file_exists(kb):
     path = "evidence/2026-09-22-ratio/log.txt"
     message = (f"{path} is not in a Git repository, so there is no commit HEAD to read it from; run "
                f"kblam challenge new without --rev to challenge the working file")
@@ -408,6 +420,17 @@ def test_rev_refuses_a_path_in_no_worktree(kb):
     assert cli.main(["--root", str(kb.root), "challenge", "new", path, "--lines", "1-1",
                      "--by", "researcher-a"]) == 0
     assert (kb.root / STAGING / "source-challenge-0001.yaml").is_file()
+
+
+def test_rev_refuses_a_path_in_no_worktree_with_no_working_file(kb):
+    path = "evidence/2026-09-22-ratio/log.txt"
+    (kb.root / path).unlink()
+    message = (f"{path} is not in a Git repository, so there is no commit HEAD to read it from; there "
+               f"is no working file to challenge either, so leave it as it is and tell the user")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, path, (1, 1), "researcher-a", rev="HEAD")
+    assert str(exc.value) == message
+    assert_nothing_staged(kb, "source-challenge-0001")
 
 
 def test_rev_refuses_a_path_whose_worktree_is_outside_the_repository(kb):
@@ -426,11 +449,24 @@ def test_rev_refuses_a_path_whose_worktree_is_outside_the_repository(kb):
     assert (kb.root / STAGING / "source-challenge-0001.yaml").is_file()
 
 
+def test_rev_refuses_a_path_outside_the_repository_with_no_working_file(kb):
+    path = "evidence/2026-09-22-ratio/log.txt"
+    (kb.root / path).unlink()
+    subprocess.run(["git", "init", "-q", str(kb.root.parent)], check=True, capture_output=True)
+    message = (f"{path} is in the Git repository at {kb.root.parent.resolve()}, which is outside this "
+               f"repository, so kblam cannot pin it; there is no working file to challenge either, so "
+               f"leave it as it is and tell the user")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, path, (1, 1), "researcher-a", rev="HEAD")
+    assert str(exc.value) == message
+    assert_nothing_staged(kb, "source-challenge-0001")
+
+
 def test_rev_refuses_a_name_that_is_no_commit(kb, source_repo):
     rev = "no-such-rev"
     message = (f"{rev} names no commit in {SOURCE_REPO}, the Git repository that holds {TRACE}; list "
-               f"its commits from the repository root with: git -C {SOURCE_REPO} log --oneline -- "
-               f"{TRACE_PATH}")
+               f"its commits from the repository root with: git -C {SOURCE_REPO} log --oneline --all "
+               f"-- {TRACE_PATH}")
     with pytest.raises(StoreError) as exc:
         review_stage.challenge_new(kb.cfg, TRACE, (1, 1), "researcher-a", rev=rev)
     assert str(exc.value) == message
@@ -438,13 +474,56 @@ def test_rev_refuses_a_name_that_is_no_commit(kb, source_repo):
     assert run_printed(message, kb) == 0
 
 
+def test_rev_refuses_head_in_a_repository_with_no_commits_and_its_step_succeeds(kb, source_repo):
+    """The printed step spends one commit to list the refs, so it succeeds with no refs at all."""
+    repo = SourceRepo(kb.root, "resources/empty").init_by_git()
+    path = repo.kb_path("notes/missing.md")
+    message = (f"HEAD names no commit in resources/empty, the Git repository that holds {path}; list "
+               f"its commits from the repository root with: git -C resources/empty log --oneline --all "
+               f"-- notes/missing.md")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, path, (1, 1), "researcher-a", rev="HEAD")
+    assert str(exc.value) == message
+    assert_nothing_staged(kb, "source-challenge-0001")
+    assert run_printed(message, kb) == 0
+
+
+def test_rev_quotes_a_repository_and_a_path_with_spaces_in_the_no_commit_step(kb, source_repo):
+    repo = SourceRepo(kb.root, "resources/mx docs").init_by_git()
+    repo.commit("notes/trace one.md", TRACE_TEXT, "trace")
+    path = repo.kb_path("notes/trace one.md")
+    message = (f"no-such-rev names no commit in resources/mx docs, the Git repository that holds "
+               f"{path}; list its commits from the repository root with: git -C 'resources/mx docs' "
+               f"log --oneline --all -- 'notes/trace one.md'")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, path, (1, 1), "researcher-a", rev="no-such-rev")
+    assert str(exc.value) == message
+    assert run_printed(message, kb) == 0
+
+
+def test_rev_quotes_a_repository_and_a_path_with_spaces_in_the_absent_step(kb, source_repo):
+    repo = SourceRepo(kb.root, "resources/mx docs").init_by_git()
+    first = repo.commit("notes/early one.md", "early\n", "early")
+    repo.commit("notes/late one.md", "late\n", "late")
+    path = repo.kb_path("notes/late one.md")
+    message = (f"{path} does not exist at {first} (commit {first[:12]}) in resources/mx docs (Git "
+               f"compares paths case-sensitively, so check the path's case); list the commits that "
+               f"changed it from the repository root with: git -C 'resources/mx docs' log --oneline "
+               f"--all -- 'notes/late one.md'")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, path, (1, 1), "researcher-a", rev=first)
+    assert str(exc.value) == message
+    assert run_printed(message, kb) == 0
+
+
 def test_rev_refuses_a_path_absent_at_the_commit(kb, source_repo):
     first = source_repo.head()
     source_repo.commit("notes/late.md", "late\n", "late")
     path = source_repo.kb_path("notes/late.md")
-    message = (f"{path} does not exist at {first} (commit {first[:12]}) in {SOURCE_REPO}; list the "
-               f"commits that changed it from the repository root with: git -C {SOURCE_REPO} log "
-               f"--oneline --all -- notes/late.md")
+    message = (f"{path} does not exist at {first} (commit {first[:12]}) in {SOURCE_REPO} (Git "
+               f"compares paths case-sensitively, so check the path's case); list the commits that "
+               f"changed it from the repository root with: git -C {SOURCE_REPO} log --oneline --all "
+               f"-- notes/late.md")
     with pytest.raises(StoreError) as exc:
         review_stage.challenge_new(kb.cfg, path, (1, 1), "researcher-a", rev=first)
     assert str(exc.value) == message
@@ -453,13 +532,32 @@ def test_rev_refuses_a_path_absent_at_the_commit(kb, source_repo):
 
 
 def test_rev_refuses_a_directory_at_the_commit(kb, source_repo):
+    """The working tree holds no directory at the path, so the commit's tree is what is refused."""
     source_repo.commit("notes/folder/keep.md", "kept\n", "folder")
     commit = source_repo.head()
+    shutil.rmtree(source_repo.root / "notes/folder")
     path = source_repo.kb_path("notes/folder")
-    message = (f"{path} is not a file at {commit} (commit {commit[:12]}): Git records a directory or a "
-               f"submodule there; challenge the file that holds the assertion")
+    message = (f"{path} is not a file at {commit} (commit {commit[:12]}): Git records a directory, a "
+               f"symlink or a submodule there; challenge the file that holds the assertion")
     with pytest.raises(StoreError) as exc:
         review_stage.challenge_new(kb.cfg, path, (1, 1), "researcher-a", rev=commit)
+    assert str(exc.value) == message
+    assert_nothing_staged(kb, "source-challenge-0001")
+
+
+def test_rev_refuses_a_symlink_at_the_commit(kb, source_repo):
+    """Mode 120000 is a blob in the tree but not a file kblam could install a challenge against. The
+    entry is written straight into the index, so this needs no symlink right on Windows."""
+    oid = subprocess.run(["git", "-C", str(source_repo.root), "hash-object", "-w", "--stdin"],
+                         input=TRACE_PATH.encode("ascii"), capture_output=True,
+                         check=True).stdout.decode("ascii").strip()
+    source_repo.git("update-index", "--add", "--cacheinfo", f"120000,{oid},{TRACE_PATH}")
+    source_repo.git("commit", "-q", "-m", "symlink")
+    commit = source_repo.head()
+    message = (f"{TRACE} is not a file at {commit} (commit {commit[:12]}): Git records a directory, a "
+               f"symlink or a submodule there; challenge the file that holds the assertion")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, TRACE, (1, 1), "researcher-a", rev=commit)
     assert str(exc.value) == message
     assert_nothing_staged(kb, "source-challenge-0001")
 
