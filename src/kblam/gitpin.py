@@ -92,18 +92,27 @@ def _toplevel_in(directory: Path) -> Path | None:
     return Path(text).resolve() if text else None
 
 
-def _tree_blob(toplevel: Path, commit: str, rel: str) -> str | None:
-    """The blob object ID that `git ls-tree -z <commit> -- <rel>` maps `rel` to, or None when that tree
-    holds no blob there: no entry at all, a directory, or a submodule (an entry of type `commit`)."""
+def _tree_entry(toplevel: Path, commit: str, rel: str) -> tuple[str, str] | None:
+    """The (object type, object ID) that `git ls-tree -z <commit> -- <rel>` maps `rel` to, or None when
+    that tree holds no entry there."""
     done = _git(toplevel, "ls-tree", "-z", commit, "--", rel)
     if done.returncode:
         return None
     entry = done.stdout.split(b"\x00", 1)[0]
     meta, _, _path = entry.partition(b"\t")     # "<mode> <type> <oid>\t<path>" (SPEC §5.2.2)
     fields = meta.split(b" ")
-    if len(fields) != 3 or fields[1] != b"blob":
+    if len(fields) != 3:
         return None
-    return fields[2].decode("ascii")
+    return fields[1].decode("ascii"), fields[2].decode("ascii")
+
+
+def _tree_blob(toplevel: Path, commit: str, rel: str) -> str | None:
+    """The blob object ID that `git ls-tree -z <commit> -- <rel>` maps `rel` to, or None when that tree
+    holds no blob there: no entry at all, a directory, or a submodule (an entry of type `commit`)."""
+    found = _tree_entry(toplevel, commit, rel)
+    if found is None or found[0] != "blob":
+        return None
+    return found[1]
 
 
 def owning_worktree(path: Path) -> Path | None:
@@ -161,6 +170,52 @@ def read_blob(toplevel: Path, blob: str) -> bytes | None:
     """`git -C <toplevel> cat-file blob <blob>`: the raw blob bytes (no filters), or None if absent."""
     done = _git(toplevel, "cat-file", "blob", blob)
     return done.stdout if not done.returncode else None
+
+
+@dataclass(frozen=True)
+class RevBlob:
+    """What blob_at_rev found. problem is "" when `pin` and `data` are set; otherwise one of
+    "no_worktree" (the path is in no Git worktree), "outside" (its worktree is not at or below the
+    repository root), "no_commit" (rev names no commit there), "absent" (the commit's tree has no entry
+    at the path), "not_a_file" (the entry is a directory or a submodule)."""
+    problem: str
+    repo: str = ""        # the pin's repo value ("." for the repository itself), when the worktree is known
+    toplevel: Path | None = None
+    rel: str = ""         # the path inside that worktree, POSIX
+    commit: str = ""      # full lowercase hex, when rev resolved
+    pin: GitPin | None = None
+    data: bytes | None = None
+
+
+def blob_at_rev(cfg: Config, target: Path, rev: str) -> RevBlob:
+    """The blob `target` holds at `rev` in its own Git worktree, read through git only: no working file
+    is consulted, so it may differ, be missing, or be a directory. `rev` is anything git resolves to a
+    commit there (a hash, a branch, a tag or HEAD~N). The problems RevBlob names are refused by the
+    caller; with none, `pin` is the GitPin to record and `data` the blob's bytes."""
+    toplevel = owning_worktree(target)
+    if toplevel is None:
+        return RevBlob("no_worktree")
+    repo = _under(toplevel, cfg.repo_root.resolve())
+    if repo is None:
+        return RevBlob("outside", toplevel=toplevel)
+    rel = _under(target, toplevel)
+    if not rel:
+        return RevBlob("not_a_file", repo=repo or ".", toplevel=toplevel)
+    done = _git(toplevel, "rev-parse", "--verify", "-q", "--end-of-options", f"{rev}^{{commit}}")
+    commit = _out(done) if not done.returncode else ""
+    if not commit:
+        return RevBlob("no_commit", repo=repo or ".", toplevel=toplevel, rel=rel)
+    found = _tree_entry(toplevel, commit, rel)
+    if found is None:
+        return RevBlob("absent", repo=repo or ".", toplevel=toplevel, rel=rel, commit=commit)
+    kind, oid = found
+    if kind != "blob":
+        return RevBlob("not_a_file", repo=repo or ".", toplevel=toplevel, rel=rel, commit=commit)
+    data = read_blob(toplevel, oid)
+    if data is None:
+        return RevBlob("absent", repo=repo or ".", toplevel=toplevel, rel=rel, commit=commit)
+    return RevBlob("", repo=repo or ".", toplevel=toplevel, rel=rel, commit=commit,
+                   pin=GitPin(repo or ".", commit, oid), data=data)
 
 
 def _digest_matches(data: bytes, sha256: str) -> bool:

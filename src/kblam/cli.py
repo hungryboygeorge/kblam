@@ -347,8 +347,17 @@ def _lines(text: str) -> tuple[int, int]:
     raise argparse.ArgumentTypeError(f"takes A-B with 1 <= A <= B, not {text!r}")
 
 
+def _rev(text: str) -> str:
+    """`--rev COMMIT`: a commit name for git (a hash, a branch, a tag or HEAD~N); empty, or one that
+    starts with `-`, is a usage error, so git never reads it as an option. Whether the name resolves is
+    review_stage's to refuse."""
+    if not text or text.startswith("-"):
+        raise argparse.ArgumentTypeError(f"takes a commit (a hash, a branch, a tag or HEAD~N), not {text!r}")
+    return text
+
+
 def _cmd_challenge_new(cfg, args) -> int:
-    print(review_stage.challenge_new(cfg, args.source_path, args.lines, args.by))
+    print(review_stage.challenge_new(cfg, args.source_path, args.lines, args.by, rev=args.rev))
     return EXIT_OK
 
 
@@ -1101,6 +1110,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="the source file, relative to the repository root")
     s.add_argument("--lines", required=True, type=_lines, metavar="A-B",
                    help="the 1-based lines of the source whose assertion is challenged (A <= B)")
+    s.add_argument("--rev", type=_rev, metavar="COMMIT",
+                   help="read the lines from the file as committed at COMMIT (a hash, branch, tag or HEAD~N in "
+                        "the file's own repository) and pin the challenge to that version; the working file may "
+                        "differ or be missing")
     _add_by(s)
     s.set_defaults(func=_cmd_challenge_new, command_name="challenge new")
     s = ch.add_parser("edit", help="stage a copy of an open challenge for rewriting and print its path")

@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import subprocess
 
 import pytest
 
@@ -295,6 +296,172 @@ def test_a_malformed_by_name_is_refused(kb, source_repo):
     with pytest.raises(StoreError, match="is not a name"):
         review_stage.challenge_new(kb.cfg, TRACE, (1, 1), "not a name")
     assert not (kb.root / STAGING).exists()
+
+
+# --- challenge new at a committed version (--rev) -----------------------------------------------
+
+
+V2_LINE3 = "Row 102: bytes 0x3A 0x3B; the two bytes differ by 0x01."
+V2_TEXT = TRACE_TEXT.replace(LINE3, V2_LINE3)
+
+
+def run_printed(message: str, kb) -> int:
+    """The git command a refusal prints after "with: ", run from the repository root as D49 requires:
+    it must succeed in the state the message describes."""
+    command = message.split("with: ", 1)[1]
+    return subprocess.run(command.split(" "), cwd=kb.root, capture_output=True, check=False).returncode
+
+
+def test_rev_reads_the_lines_at_that_commit_and_pins_them(kb, source_repo):
+    """The acceptance case: the working file holds a rewritten line 3, but --rev HEAD~1 challenges the
+    first version, so the digest, the pin and the assertion text are the first version's."""
+    first = source_repo.head()
+    first_blob = source_repo.blob(TRACE_PATH)
+    source_repo.commit(TRACE_PATH, V2_TEXT, "rewrite line 3")
+    assert (kb.root / TRACE).read_text(encoding="utf-8") == V2_TEXT
+
+    data = staged(review_stage.challenge_new(kb.cfg, TRACE, (3, 3), "researcher-a", rev="HEAD~1"))
+    source = data["source"]
+    assert source["path"] == TRACE
+    assert source["sha256"] == sha(TRACE_TEXT)
+    assert (source["repo"], source["commit"], source["blob"]) == (SOURCE_REPO, first, first_blob)
+    assert source["assertion"] == {"lines": [3, 3], "text": LINE3, "sha256": sha(LINE3),
+                                   "occurrence": 1}
+    rec = receipt(kb, "source-challenge-0001.json")
+    assert rec["source"] == {key: source[key] for key in records.REF_KEYS}
+    assert rec["captured"] == {"lines": [3, 3], "text": LINE3}
+
+
+def test_rev_head_on_a_clean_file_is_the_record_a_challenge_without_rev_writes(kb, source_repo):
+    plain = staged(review_stage.challenge_new(kb.cfg, TRACE, (2, 3), "researcher-a"))
+    at_head = staged(review_stage.challenge_new(kb.cfg, TRACE, (2, 3), "researcher-a", rev="HEAD"))
+    assert (plain.pop("id"), at_head.pop("id")) == ("source-challenge-0001", "source-challenge-0002")
+    assert at_head == plain
+
+
+def test_rev_head_on_a_dirty_file_pins_head(kb, source_repo):
+    """The rev decides: the working file's other bytes are not what is challenged."""
+    source_repo.write(TRACE_PATH, TRACE_TEXT + "Row 104: written after the commit.\n")
+    data = staged(review_stage.challenge_new(kb.cfg, TRACE, (2, 2), "researcher-a", rev="HEAD"))
+    assert data["source"]["sha256"] == sha(TRACE_TEXT)
+    assert (data["source"]["repo"], data["source"]["commit"], data["source"]["blob"]) == \
+        (SOURCE_REPO, source_repo.head(), source_repo.blob(TRACE_PATH))
+
+
+def test_rev_reads_the_blob_when_the_working_file_is_missing_or_a_directory(kb, source_repo):
+    (kb.root / TRACE).unlink()
+    gone = staged(review_stage.challenge_new(kb.cfg, TRACE, (2, 2), "researcher-a", rev="HEAD"))
+    assert gone["source"]["assertion"]["text"] == LINE2
+    assert gone["source"]["commit"] == source_repo.head()
+    (kb.root / TRACE).mkdir()
+    assert (kb.root / TRACE).is_dir()
+    folder = staged(review_stage.challenge_new(kb.cfg, TRACE, (2, 2), "researcher-a", rev="HEAD"))
+    assert folder["source"]["assertion"]["text"] == LINE2
+    assert folder["source"]["commit"] == source_repo.head()
+
+
+def test_rev_judges_binary_on_the_blob_not_the_working_file(kb, source_repo):
+    source_repo.commit("notes/blob.bin", b"\x00\x01binary", "binary")
+    raw = source_repo.kb_path("notes/blob.bin")
+    source_repo.write("notes/blob.bin", "text\n")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, raw, (1, 1), "reviewer-a", rev="HEAD")
+    assert str(exc.value) == "a binary source cannot be challenged in schema 1"
+    assert_nothing_staged(kb, "source-challenge-0001")
+
+
+def test_rev_challenges_a_text_blob_while_the_working_file_is_binary(kb, source_repo):
+    source_repo.write(TRACE_PATH, b"\x00\x01binary")
+    data = staged(review_stage.challenge_new(kb.cfg, TRACE, (2, 2), "researcher-a", rev="HEAD"))
+    assert data["source"]["assertion"]["text"] == LINE2
+    assert data["source"]["sha256"] == sha(TRACE_TEXT)
+
+
+def test_rev_keeps_the_path_syntax_and_protected_refusals_first(kb):
+    """A path kblam will not read is refused before git is asked anything about the rev."""
+    with pytest.raises(StoreError, match="is not a repository-relative path"):
+        review_stage.challenge_new(kb.cfg, "/etc/passwd", (1, 1), "researcher-a", rev="HEAD")
+    kb.write(f"{SC_DIR}/source-challenge-0001.yaml", "junk\n")
+    with pytest.raises(StoreError, match="is never a source"):
+        review_stage.challenge_new(kb.cfg, f"{SC_DIR}/source-challenge-0001.yaml", (1, 1),
+                                  "researcher-a", rev="HEAD")
+    assert_nothing_staged(kb, "source-challenge-0001")
+
+
+def test_rev_line_refusals_are_about_the_blob_s_text(kb, source_repo):
+    first = source_repo.head()
+    source_repo.commit(TRACE_PATH, V2_TEXT + "Row 104: more\n", "more")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, TRACE, (2, 5), "researcher-a", rev=first)
+    assert str(exc.value) == "lines 2-5 are outside the source (it has 4 lines)"
+
+
+def test_rev_refuses_a_path_in_no_worktree(kb):
+    path = "evidence/2026-09-22-ratio/log.txt"
+    message = (f"{path} is not in a Git repository, so there is no commit HEAD to read it from; run "
+               f"kblam challenge new without --rev to challenge the working file")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, path, (1, 1), "researcher-a", rev="HEAD")
+    assert str(exc.value) == message
+    assert_nothing_staged(kb, "source-challenge-0001")
+    # D49: the step it prints succeeds in that state.
+    assert cli.main(["--root", str(kb.root), "challenge", "new", path, "--lines", "1-1",
+                     "--by", "researcher-a"]) == 0
+    assert (kb.root / STAGING / "source-challenge-0001.yaml").is_file()
+
+
+def test_rev_refuses_a_path_whose_worktree_is_outside_the_repository(kb):
+    path = "evidence/2026-09-22-ratio/log.txt"
+    subprocess.run(["git", "init", "-q", str(kb.root.parent)], check=True, capture_output=True)
+    message = (f"{path} is in the Git repository at {kb.root.parent.resolve()}, which is outside this "
+               f"repository, so kblam cannot pin it; run kblam challenge new without --rev to challenge "
+               f"the working file")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, path, (1, 1), "researcher-a", rev="HEAD")
+    assert str(exc.value) == message
+    assert_nothing_staged(kb, "source-challenge-0001")
+    # D49: the step it prints succeeds in that state (the pin is simply absent).
+    assert cli.main(["--root", str(kb.root), "challenge", "new", path, "--lines", "1-1",
+                     "--by", "researcher-a"]) == 0
+    assert (kb.root / STAGING / "source-challenge-0001.yaml").is_file()
+
+
+def test_rev_refuses_a_name_that_is_no_commit(kb, source_repo):
+    rev = "no-such-rev"
+    message = (f"{rev} names no commit in {SOURCE_REPO}, the Git repository that holds {TRACE}; list "
+               f"its commits from the repository root with: git -C {SOURCE_REPO} log --oneline -- "
+               f"{TRACE_PATH}")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, TRACE, (1, 1), "researcher-a", rev=rev)
+    assert str(exc.value) == message
+    assert_nothing_staged(kb, "source-challenge-0001")
+    assert run_printed(message, kb) == 0
+
+
+def test_rev_refuses_a_path_absent_at_the_commit(kb, source_repo):
+    first = source_repo.head()
+    source_repo.commit("notes/late.md", "late\n", "late")
+    path = source_repo.kb_path("notes/late.md")
+    message = (f"{path} does not exist at {first} (commit {first[:12]}) in {SOURCE_REPO}; list the "
+               f"commits that changed it from the repository root with: git -C {SOURCE_REPO} log "
+               f"--oneline --all -- notes/late.md")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, path, (1, 1), "researcher-a", rev=first)
+    assert str(exc.value) == message
+    assert_nothing_staged(kb, "source-challenge-0001")
+    assert run_printed(message, kb) == 0
+
+
+def test_rev_refuses_a_directory_at_the_commit(kb, source_repo):
+    source_repo.commit("notes/folder/keep.md", "kept\n", "folder")
+    commit = source_repo.head()
+    path = source_repo.kb_path("notes/folder")
+    message = (f"{path} is not a file at {commit} (commit {commit[:12]}): Git records a directory or a "
+               f"submodule there; challenge the file that holds the assertion")
+    with pytest.raises(StoreError) as exc:
+        review_stage.challenge_new(kb.cfg, path, (1, 1), "researcher-a", rev=commit)
+    assert str(exc.value) == message
+    assert_nothing_staged(kb, "source-challenge-0001")
 
 
 def test_the_source_path_is_kept_as_written(kb, source_repo):

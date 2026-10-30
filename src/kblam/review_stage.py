@@ -88,23 +88,33 @@ def _files(directory: Path) -> list[Path]:
 # --- challenges ---------------------------------------------------------------------------------
 
 
-def challenge_new(cfg: Config, source_path: str, lines: tuple[int, int], by: str) -> Path:
-    """`kblam challenge new <source-path> --lines A-B --by NAME`: stage source-challenge-NNNN.yaml and
-    return its path.
+def challenge_new(cfg: Config, source_path: str, lines: tuple[int, int], by: str,
+                  rev: str | None = None) -> Path:
+    """`kblam challenge new <source-path> --lines A-B --by NAME [--rev COMMIT]`: stage
+    source-challenge-NNNN.yaml and return its path.
 
     Refuses: a path paths.syntax_problem refuses; a path that does not resolve inside the repository;
     a resolved target under a protected root (paths.protected: findings/, the review root, .kblam/,
-    history_dirs: "never a source"); a directory; a missing file; a binary source (a NUL byte, or not
-    UTF-8: "a binary source cannot be challenged in schema 1"); lines outside the source's LF text
-    (matching.line_starts; same wording as matching's out-of-range message); an assertion that
-    matching.assertion_match finds more than once within the lines (ambiguous).
+    history_dirs: "never a source"); a binary source (a NUL byte, or not UTF-8: "a binary source cannot
+    be challenged in schema 1"); lines outside the source's LF text (matching.line_starts; same wording
+    as matching's out-of-range message); an assertion that matching.assertion_match finds more than once
+    within the lines (ambiguous). Without --rev, additionally a directory and a missing file.
+
+    Without --rev the working file is read. With --rev COMMIT the file is read as committed at COMMIT in
+    its own Git worktree (a hash, a branch, a tag or HEAD~N): gitpin.blob_at_rev supplies the bytes, and
+    the working file may differ, be missing, or be a directory. It refuses a path in no worktree, a
+    worktree outside the repository, a rev that names no commit there, a path absent at that commit, and
+    a directory or submodule there. The assertion is captured from the blob's LF text and the digest is
+    the blob's, so the record pins the version the assertion was read at; gitpin.auto_pin is not
+    consulted.
 
     Writes the record: `source` = {path as given with `\\` turned to `/` and a leading `./` dropped,
-    sha256 of the working file's raw bytes, repo/commit/blob from gitpin.auto_pin(cfg, path, sha256)
-    or all null, snapshot null, assertion: {lines: [A, B], text: lines A-B of the LF text joined
-    without a final newline, sha256: sha256 of that text's UTF-8, occurrence: from assertion_match}};
-    `proposition` "", `scope` [], `classification` "", `basis` [], `usable` "", `limits` "",
-    `linked_findings` []. Then the allocation receipt (receipts.write_allocation):
+    sha256 of the raw bytes read (the working file's, or the blob's with --rev), repo/commit/blob from
+    the pin found (gitpin.auto_pin without --rev, gitpin.blob_at_rev with) or all null, snapshot null,
+    assertion: {lines: [A, B], text: lines A-B of the LF text joined without a final newline, sha256: of
+    that text's UTF-8, occurrence: from assertion_match}}; `proposition` "", `scope` [],
+    `classification` "", `basis` [], `usable` "", `limits` "", `linked_findings` []. Then the
+    allocation receipt (receipts.write_allocation):
     {"id", "created" (ISO string), "creator", "source": the six reference keys as written,
      "captured": {"lines": [A, B], "text": the captured text}}.
     review_write.put_record checks a first put against exactly this receipt.
@@ -112,11 +122,18 @@ def challenge_new(cfg: Config, source_path: str, lines: tuple[int, int], by: str
     first, last = _line_range(lines)
     _check_name(by, "--by")
     with writes.locked(cfg, "challenge new", mutating=False):
-        raw = _read_source(cfg, source_path)
+        if rev is None:
+            raw = _read_source(cfg, source_path)
+            digest = sha256_hex(raw)
+            pin = gitpin.auto_pin(cfg, source_path, digest)
+        else:
+            found = gitpin.blob_at_rev(cfg, _source_target(cfg, source_path), rev)
+            refusal = _rev_refusal(source_path, rev, found)
+            if refusal is not None:
+                raise StoreError(refusal)
+            raw, digest, pin = found.data, sha256_hex(found.data), found.pin
         text = _challengeable_text(raw)
         captured, occurrence = _capture(text, (first, last))
-        digest = sha256_hex(raw)
-        pin = gitpin.auto_pin(cfg, source_path, digest)
         rec_id = allocate_record_id(cfg, "source-challenge")
         today = _today()
         source = {
@@ -552,6 +569,18 @@ def _finding_once(cfg: Config, view, finding_id: str):
 def _read_source(cfg: Config, source_path: str) -> bytes:
     """The working bytes of a challengeable source, or a StoreError: bad syntax, a path outside the
     repository, a protected root, a directory, or a missing file."""
+    target = _source_target(cfg, source_path)
+    if target.is_dir():
+        raise StoreError(f"{source_path} is a directory, not a file; challenge the file that holds the "
+                         f"assertion")
+    if not target.is_file():
+        raise StoreError(f"{source_path} does not exist; give a path relative to the repository root")
+    return target.read_bytes()
+
+
+def _source_target(cfg: Config, source_path: str) -> Path:
+    """The resolved path of a challengeable source, or a StoreError: bad syntax, a path outside the
+    repository, or a protected root. The path need not exist and need not be a file."""
     if not isinstance(source_path, str):
         raise StoreError(f"source path {source_path!r} is not a path")
     problem = paths.syntax_problem(source_path)
@@ -565,12 +594,30 @@ def _read_source(cfg: Config, source_path: str) -> bytes:
     if where is not None:
         raise StoreError(f"{source_path} lies under {_protected_name(cfg, where, target)}, which is never "
                          f"a source; challenge the document the claim came from")
-    if target.is_dir():
-        raise StoreError(f"{source_path} is a directory, not a file; challenge the file that holds the "
-                         f"assertion")
-    if not target.is_file():
-        raise StoreError(f"{source_path} does not exist; give a path relative to the repository root")
-    return target.read_bytes()
+    return target
+
+
+def _rev_refusal(source_path: str, rev: str, found: gitpin.RevBlob) -> str | None:
+    """The refusal for a `--rev` read that found no blob, naming the step that fixes it, or None."""
+    where = "this repository" if found.repo == "." else found.repo
+    if found.problem == "no_worktree":
+        return (f"{source_path} is not in a Git repository, so there is no commit {rev} to read it from; "
+                f"run kblam challenge new without --rev to challenge the working file")
+    if found.problem == "outside":
+        return (f"{source_path} is in the Git repository at {found.toplevel}, which is outside this "
+                f"repository, so kblam cannot pin it; run kblam challenge new without --rev to challenge "
+                f"the working file")
+    if found.problem == "no_commit":
+        return (f"{rev} names no commit in {where}, the Git repository that holds {source_path}; list its "
+                f"commits from the repository root with: git -C {found.repo} log --oneline -- {found.rel}")
+    if found.problem == "absent":
+        return (f"{source_path} does not exist at {rev} (commit {found.commit[:12]}) in {where}; list the "
+                f"commits that changed it from the repository root with: "
+                f"git -C {found.repo} log --oneline --all -- {found.rel}")
+    if found.problem == "not_a_file":
+        return (f"{source_path} is not a file at {rev} (commit {found.commit[:12]}): Git records a "
+                f"directory or a submodule there; challenge the file that holds the assertion")
+    return None
 
 
 def _protected_name(cfg: Config, where: str, target: Path) -> str:

@@ -122,6 +122,54 @@ PIN_REFUSED = (f"kblam challenge pin: the blob at {TRACE} in its worktree's HEAD
                f"provisional. Commit them and pin it again, or pin a copy with --snapshot PATH\n")
 
 
+# --- challenging an earlier version --------------------------------------------------------------
+
+
+def test_a_challenge_new_at_an_earlier_commit_confirms_at_that_version(kb, source_repo):
+    """Start: resources/mx-docs holds the trace at its first commit; line 3 is then rewritten and
+    committed, so the working file holds the second version; no records. `kblam challenge new
+    resources/mx-docs/notes/full-scan-trace.md --lines 3-3 --by reviewer-a --rev HEAD~1` exits 0 and
+    stages source-challenge-0001, whose source carries the first blob's sha256, commit and blob and
+    whose assertion is the first version's line 3. `kblam put` exits 0 and installs it; `validate`
+    exits 0. `kblam challenge show source-challenge-0001` exits 0 and prints "version: <first blob>",
+    "state: pinned" and the first version's line 3, though the working file holds the second.
+    `kblam challenge pin source-challenge-0001` exits 1 with "already pinned" (the record was pinned by
+    challenge new), changing nothing; `kblam review decide source-challenge-0001 --status confirmed
+    --by reviewer-b` then exits 0 and `validate` exits 0 (Acceptance 1, Acceptance 2)."""
+    first = source_repo.head()
+    first_blob = source_repo.blob(TRACE_PATH)
+    source_repo.commit(TRACE_PATH, V2_TEXT, "rewrite line 3")
+    src_before = source_repo.snapshot()
+
+    staged = m.stage_challenge(kb, source_repo, "3-3", by="reviewer-a", rev="HEAD~1")
+    data = plain_data(yaml_rt().load(staged.path.read_bytes().decode("utf-8")))
+    assert data["source"]["sha256"] == sha256_hex(TRACE_TEXT.encode("utf-8"))
+    assert (data["source"]["repo"], data["source"]["commit"], data["source"]["blob"]) == \
+        (SOURCE_REPO, first, first_blob)
+    assert data["source"]["assertion"]["text"] == m.LINE3
+
+    m.put_ok(kb, staged)
+    validates_clean(kb)
+    assert source_repo.snapshot() == src_before
+
+    show = m.kblam(kb, "challenge", "show", "source-challenge-0001")
+    m.ok(show, "challenge show")
+    assert f"version: {first_blob}" in show.out
+    assert "state: pinned" in show.out
+    assert f"\n  {m.LINE3}\n" in show.out
+    assert V2_LINE3 not in show.out
+
+    # The record is already pinned: pinning it again is refused, changing nothing.
+    run = m.pin_challenge(kb, "source-challenge-0001")
+    assert run.code == 1
+    assert "source-challenge-0001's source is already pinned" in run.err
+    validates_clean(kb)
+
+    m.ok(m.decide(kb, "source-challenge-0001", "confirmed", by="reviewer-b"), "review decide")
+    validates_clean(kb)
+    assert source_repo.snapshot() == src_before
+
+
 # --- a dirty worktree ------------------------------------------------------------------------------
 
 

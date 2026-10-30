@@ -155,6 +155,93 @@ def test_pin_in_the_repository_itself_is_dot(kb):
     assert check.data == b"committed here\n"
 
 
+# --- the blob a rev holds (blob_at_rev) ---------------------------------------------------------
+
+
+def test_blob_at_rev_reads_head_parent_a_short_hash_a_branch_and_a_tag(kb, source_repo):
+    """`--rev` reads a file as committed, never the working file: every way of naming a commit works,
+    and the pin it returns is the one that commit's tree holds."""
+    cfg = kb.cfg
+    first = source_repo.head()
+    source_repo.commit(TRACE_PATH, TRACE_TEXT + "Row 104: more\n", "more")
+    target = kb.root / source_repo.kb_path()
+
+    found = gitpin.blob_at_rev(cfg, target, "HEAD~1")
+    assert (found.problem, found.repo, found.rel) == ("", SOURCE_REPO, TRACE_PATH)
+    assert found.toplevel == source_repo.root.resolve()
+    assert found.commit == first
+    assert found.pin == GitPin(SOURCE_REPO, first, source_repo.blob(TRACE_PATH, first))
+    assert found.data == TRACE_BYTES
+
+    source_repo.git("branch", "first-version", first)
+    source_repo.git("tag", "-a", "-m", "first version", "v1", first)
+    for rev in (first[:8], "first-version", "v1"):
+        assert gitpin.blob_at_rev(cfg, target, rev) == found
+
+
+def test_blob_at_rev_in_the_repository_itself_is_dot(kb):
+    """repo "." is this repository's own worktree (SPEC §5.2.2 File references)."""
+    repo = SourceRepo(kb.root, ".").init()
+    repo.commit("evidence/note.md", "committed here\n", "note")
+    found = gitpin.blob_at_rev(kb.cfg, kb.root / "evidence/note.md", "HEAD")
+    assert found.problem == "" and found.repo == "." and found.rel == "evidence/note.md"
+    assert found.data == b"committed here\n"
+    assert found.pin == GitPin(".", repo.head(), repo.blob("evidence/note.md"))
+
+
+def test_blob_at_rev_with_no_worktree(kb):
+    found = gitpin.blob_at_rev(kb.cfg, kb.root / "evidence/2026-09-22-ratio/log.txt", "HEAD")
+    assert found.problem == "no_worktree"
+    assert (found.repo, found.rel, found.commit, found.pin, found.data) == ("", "", "", None, None)
+
+
+def test_blob_at_rev_outside_the_repository(kb):
+    """A path whose worktree is above the repository root cannot be pinned: kblam would record a repo
+    it cannot name from here."""
+    subprocess.run(["git", "init", "-q", str(kb.root.parent)], check=True, capture_output=True)
+    found = gitpin.blob_at_rev(kb.cfg, kb.root / "evidence/2026-09-22-ratio/log.txt", "HEAD")
+    assert found.problem == "outside"
+    assert found.toplevel == kb.root.parent.resolve()
+    assert found.pin is None and found.data is None
+
+
+def test_blob_at_rev_with_a_name_that_is_no_commit(kb, source_repo):
+    target = kb.root / source_repo.kb_path()
+    for rev in ("no-such-rev", "HEAD~99"):
+        found = gitpin.blob_at_rev(kb.cfg, target, rev)
+        assert found.problem == "no_commit"
+        assert (found.repo, found.rel, found.commit) == (SOURCE_REPO, TRACE_PATH, "")
+
+
+def test_blob_at_rev_does_not_borrow_another_repository_s_commits(kb, source_repo):
+    other = SourceRepo(kb.root, "resources/mx-other").init()
+    elsewhere = other.commit("notes/other.md", "elsewhere\n", "other")
+    found = gitpin.blob_at_rev(kb.cfg, kb.root / source_repo.kb_path(), elsewhere)
+    assert found.problem == "no_commit"
+
+
+def test_blob_at_rev_absent_at_the_commit(kb, source_repo):
+    """The file exists in the working tree and in a later commit, but not at this one."""
+    first = source_repo.head()
+    source_repo.commit("notes/late.md", "late\n", "late")
+    found = gitpin.blob_at_rev(kb.cfg, kb.root / source_repo.kb_path("notes/late.md"), first)
+    assert found.problem == "absent"
+    assert (found.repo, found.rel, found.commit) == (SOURCE_REPO, "notes/late.md", first)
+
+
+def test_blob_at_rev_refuses_a_directory_at_the_commit(kb, source_repo):
+    source_repo.commit("notes/folder/keep.md", "kept\n", "folder")
+    found = gitpin.blob_at_rev(kb.cfg, kb.root / source_repo.kb_path("notes/folder"), "HEAD")
+    assert found.problem == "not_a_file"
+    assert found.rel == "notes/folder" and found.commit == source_repo.head()
+
+
+def test_blob_at_rev_is_read_only(kb, source_repo):
+    before = source_repo.snapshot()
+    assert gitpin.blob_at_rev(kb.cfg, kb.root / source_repo.kb_path(), "HEAD").problem == ""
+    assert source_repo.snapshot() == before
+
+
 # --- pins verify_pin refuses --------------------------------------------------------------------
 
 
@@ -311,6 +398,11 @@ def test_submodule_reports_its_own_toplevel(kb, source_repo):
     # The parent repository is a worktree, but not this file's: invalid, not absent.
     parent_pin = GitPin(SOURCE_REPO, source_repo.head(), source_repo.blob(TRACE_PATH))
     assert gitpin.verify_pin(cfg, raw, sha, parent_pin).status == "invalid"
+    # In the parent's tree the submodule is an entry of type `commit`, not a file: --rev refuses it.
+    # (The submodule directory's parent is in the parent worktree, so that is the worktree asked.)
+    found = gitpin.blob_at_rev(cfg, sub, "HEAD")
+    assert found.problem == "not_a_file"
+    assert found.rel == vendor and found.commit == source_repo.head()
 
 
 def test_linked_worktree_reports_its_own_toplevel(kb, source_repo):
@@ -379,4 +471,7 @@ def test_the_source_repository_is_unchanged(kb, source_repo):
     assert gitpin.oid_length(toplevel) == 40
     assert gitpin.read_blob(toplevel, pin.blob) == TRACE_BYTES
     assert gitpin.owning_worktree(kb.root / raw) == toplevel
+    found = gitpin.blob_at_rev(cfg, kb.root / raw, "HEAD")
+    assert (found.problem, found.pin) == ("", pin)
+    assert found.data == TRACE_BYTES
     assert source_repo.snapshot() == before

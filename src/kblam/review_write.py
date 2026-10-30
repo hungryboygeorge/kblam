@@ -772,11 +772,12 @@ def challenge_pin(cfg: Config, rec_id: str, expect: str, snapshot: str | None = 
     """`kblam challenge pin source-challenge-… --expect D [--snapshot PATH]`: only for an open challenge
     whose source is available; match_expect first. Without --snapshot: gitpin.auto_pin(cfg, source.path,
     source.sha256) sets repo, commit and blob, and None is refused (say the HEAD blob does not hold
-    exactly these bytes, and that --snapshot pins a copy). With --snapshot: the path must pass
-    paths.syntax_problem and resolve to a file whose raw bytes hash to source.sha256, outside every
-    source repository (its owning worktree, if any, is the repository root), not under a protected root
-    (paths.protected), and not the source itself; it is written to source.snapshot. An already pinned
-    source (Git pin or snapshot) is refused. Only the pin fields change; no decision is appended."""
+    these bytes, even allowing for CRLF/LF line endings, and that --snapshot pins a copy). With
+    --snapshot: the path must pass paths.syntax_problem and resolve to a file whose raw bytes hash to
+    source.sha256, outside every source repository (its owning worktree, if any, is the repository
+    root), not under a protected root (paths.protected), and not the source itself; it is written to
+    source.snapshot. An already pinned source (Git pin or snapshot) is refused. Only the pin fields
+    change; no decision is appended."""
     _check_record_id(rec_id)
     if not records.CHALLENGE_ID_RE.fullmatch(rec_id):
         raise StoreError(f"{rec_id} is not a challenge ID like source-challenge-0001; only a challenge is pinned")

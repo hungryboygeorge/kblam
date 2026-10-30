@@ -369,14 +369,17 @@ def _staged_path(kb, run: Run, kind: str, what: str) -> Path:
 
 
 def stage_challenge(kb, source_repo, lines: object, *, by: str, path: str | None = None,
-                    **fields) -> Staged:
+                    rev: str | None = None, **fields) -> Staged:
     """`challenge new` plus the author's filling: a source challenge ready for `put`. Assert exit 0,
     exactly the staged source-challenge path plus newline, empty stderr and a file with the same ID.
     `lines` is "A-B", (A, B) or one line number; `path` is the source (default: the fixture trace);
-    `fields` are the source challenge's free fields and replace the defaults (DROP drops a key, ""
-    leaves it blank)."""
+    `rev` reads the lines at that commit instead of the working file; `fields` are the source
+    challenge's free fields and replace the defaults (DROP drops a key, "" leaves it blank)."""
     path = path or source_repo.kb_path()
-    run = kblam(kb, "challenge", "new", path, "--lines", _lines_arg(lines), "--by", by)
+    argv = ["challenge", "new", path, "--lines", _lines_arg(lines), "--by", by]
+    if rev is not None:
+        argv += ["--rev", rev]
+    run = kblam(kb, *argv)
     staged = _staged_path(kb, run, "source-challenge", "challenge new")
     data = _fill(staged, _sc_defaults(kb, path, fields.get("classification", "contradicted")), fields)
     return Staged(data["id"], staged)

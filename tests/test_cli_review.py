@@ -157,6 +157,38 @@ def test_challenge_new_refuses_lines_outside_the_source(kb, source_repo, capsys)
     assert not (kb.root / STAGING / "source-challenge-0001.yaml").exists()
 
 
+def test_challenge_new_stages_the_version_a_commit_holds(kb, source_repo, capsys):
+    source_repo.commit(TRACE_PATH, "Row 102: rewritten.\n", "rewrite line 3")
+    assert run(kb, "challenge", "new", TRACE, "--lines", "2-2", "--rev", "HEAD~1",
+               "--by", "reviewer-a") == 0
+    assert capsys.readouterr().out == f"{kb.root / STAGING / 'source-challenge-0001.yaml'}\n"
+
+
+def test_challenge_new_rev_refuses_a_value_that_is_no_commit_name(kb, source_repo, capsys):
+    """`_rev` is a usage error (exit 2) before any path or git work: an empty value, or one argparse
+    delivers that starts with `-` (`--rev=-x`; the separate form is argparse's own "expected one
+    argument")."""
+    with pytest.raises(SystemExit) as caught:
+        run(kb, "challenge", "new", TRACE, "--lines", "2-2", "--rev=", "--by", "reviewer-a")
+    assert caught.value.code == 2
+    assert "argument --rev: takes a commit (a hash, a branch, a tag or HEAD~N), not ''" in \
+        capsys.readouterr().err
+    with pytest.raises(SystemExit) as caught:
+        run(kb, "challenge", "new", TRACE, "--lines", "2-2", "--rev=-x", "--by", "reviewer-a")
+    assert caught.value.code == 2
+    assert "argument --rev: takes a commit (a hash, a branch, a tag or HEAD~N), not '-x'" in \
+        capsys.readouterr().err
+
+
+def test_challenge_new_rev_refuses_a_name_that_is_no_commit(kb, source_repo, capsys):
+    assert run(kb, "challenge", "new", TRACE, "--lines", "2-2", "--rev", "no-such-rev",
+               "--by", "reviewer-a") == 1
+    assert capsys.readouterr().err == (
+        "kblam challenge new: no-such-rev names no commit in resources/mx-docs, the Git repository "
+        "that holds resources/mx-docs/notes/full-scan-trace.md; list its commits from the repository "
+        "root with: git -C resources/mx-docs log --oneline -- notes/full-scan-trace.md\n")
+
+
 def test_challenge_edit_stages_a_copy_with_its_edit_base_receipt(kb, source_repo, capsys):
     install_record(kb, "source-challenge", sc(source_repo, status="open"))
     accept_tree(kb, capsys)

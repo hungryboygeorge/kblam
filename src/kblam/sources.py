@@ -52,7 +52,9 @@ def digest_matches(data: bytes, sha256: str) -> bool:
     """Whether `sha256` is the digest of `data` or of a line-ending form of it (digest_forms): the one
     test every raw-bytes comparison of a recorded digest uses, so a LF and a CRLF checkout of one text
     file agree. A binary file matches only its exact bytes."""
-    return sha256 in digest_forms(data)
+    if sha256_hex(data) == sha256:
+        return True
+    return any(sha256_hex(form) == sha256 for form in set(_line_ending_forms(data)) - {data})
 
 
 def _canonical_key(cfg: Config, raw) -> str | None:
@@ -93,9 +95,9 @@ class FileRef:
 
 
 class State(enum.Enum):
-    CURRENT = "current"          # the working file hashes to sha256
-    PINNED = "pinned"            # the verified blob, or the snapshot, hashes to sha256
-    STALE = "stale"              # provisional, and the working file has other bytes
+    CURRENT = "current"          # the working file matches sha256 (digest_matches)
+    PINNED = "pinned"            # the verified blob matches sha256, or the snapshot hashes to it exactly
+    STALE = "stale"              # provisional, and the working file does not match sha256
     UNAVAILABLE = "unavailable"  # pinned with no copy of those bytes readable; or provisional and missing
 
     @property
@@ -106,7 +108,7 @@ class State(enum.Enum):
 @dataclass(frozen=True)
 class Resolved:
     state: State
-    data: bytes | None        # the bytes that hash to sha256, when available
+    data: bytes | None        # the bytes that matched sha256 (the working file may differ from it in line endings)
     message: str              # for STALE and UNAVAILABLE, what the diagnostic says; "" otherwise
     key: str | None = None    # the canonical key of ref.path; None when the path is refused
     error: str | None = None  # a structural problem (path refused, a directory, an invalid pin, a basis
