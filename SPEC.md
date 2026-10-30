@@ -1354,35 +1354,49 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   the verdict, p, confidence) is recorded in `.kblam/review.jsonl` and printed. `kblam validate`
   fails while any item is open. An item closes automatically when either finding's fingerprint
   changes: the `put` of the edited finding re-checks the pair and raises a new item if a verdict
-  still fires. The adjudicator closes one by editing or merging findings (§8.1), with `kblam rm`
-  when a merge leaves a finding nothing to state (§7), or by resolving it.
+  still fires. When the pair was resolved `distinct` before and that resolution lapsed because a
+  claim or scope changed (Resolutions, below), `put`, `check`, `audit`, `validate --record` and
+  `kblam items` print under the item the earlier reason and its date, and for each side whose claim
+  or scope changed its claim then, read from the finding's committed history, and its claim now, so
+  the adjudicator can judge whether the change matters: `earlier: F-0002 and F-0001 were resolved
+  as distinct on 2026-10-29 (UTC): "the warm-up figures are measured on different runs"`. A
+  version that was never committed shows as "not in the history of HEAD", and when git cannot be
+  read the claim then is "unknown" and the command's result is unchanged. The adjudicator closes
+  one by editing or merging findings (§8.1), with `kblam rm` when a merge leaves a finding nothing
+  to state (§7), or by resolving it.
 - **Not raised.** A `restates_and_extends` verdict raises no item when either finding lists the
   other in `depends_on`, because the link says one is meant to build on the other, or when the
   existing finding is reported (§4) and the new one is not, because no finding may build on a
   reported one (K11), so the detail cannot move into it. A finding ID mentioned in the text is not
-  a link. Jev is still asked and the answer cached; the rule applies after the `low_confidence`
-  fallback and the mismatch demotion (below), so adding or removing a link re-decides the pair
-  from the cached answer. The other verdicts, `quantity_conflict` included, still fire on a linked
-  or reported pair, so a link is no way around them. The rule reads the pair in the direction it
-  was asked (Direction, below): `audit`, which takes the higher ID as `new`, raises the item when
-  only the higher ID is reported. Each such verdict is logged (`checks.jsonl`, §6.1) and printed
-  once, even when a resolution also covers it: "kblam put: not raised: restates_and_extends F-0002
-  vs F-0001 (p 0.60, confidence 0.70), because F-0002 lists F-0001 in depends_on, so it is meant to
-  build on F-0001. The contradiction and same-fact checks still ran; nothing to do." (`check` and
-  `audit` print it indented, without `kblam put: `). Against a reported finding the line says
-  "because F-0001 is reported: no finding may build on it, so the detail cannot move into it". An
-  open item on the same pair in the same direction closes when the next check of its `new` finding
-  holds the verdict back, with a close reason such as "not raised any more: F-0002 lists F-0001 in
-  depends_on, so it is meant to build on F-0001", and the line adds "It closed R-…, which an
-  earlier check raised." before its last sentence. A change to
-  `depends_on` alone leaves the fingerprint (§5.1) and the state hashes as they were, so it is
-  re-decided by `kblam put` and `kblam check F-x`, but not by `kblam check` with no IDs,
-  `validate --record`, the Stop hook or `kblam audit`, which skip a finding checked at its
-  fingerprint or a pair with a cached answer (§6.5). A link is added through `put` in practice,
-  since the hooks deny other writes to `findings/` (§8).
+  a link. Jev is still asked and the answer cached, so adding or removing a link re-decides the
+  pair from the cached answer; the rule applies after the `low_confidence` fallback and the
+  mismatch demotion (below), so a held-back verdict never turns into a `low_confidence` item. The
+  other verdicts, `quantity_conflict` included, still fire on a linked or reported pair, so a link
+  is no way around them. The rule reads the pair in the direction it was asked (Direction, below):
+  `audit`, which takes the higher ID as `new`, raises the item when only the higher ID is
+  reported. Each such verdict is logged (`checks.jsonl`, §6.1) and printed once, even when a
+  resolution also covers it: "kblam put: not raised: restates_and_extends F-0002 vs F-0001
+  (p 0.60, confidence 0.70), because F-0002 lists F-0001 in depends_on, so it is meant to build on
+  F-0001. The contradiction and same-fact checks still ran; nothing to do." (`check` and `audit`
+  print it indented, without `kblam put: `). Against a reported finding the line says "because
+  F-0001 is reported: no finding may build on it, so the detail cannot move into it". An open
+  `restates_and_extends` item closes when the next check of either of its findings finds the rule
+  holding in the item's own direction (either finding lists the other in `depends_on`, or the
+  item's existing finding is reported and its new one is not), with a close reason such as "not
+  raised any more: F-0002 lists F-0001 in depends_on, so it is meant to build on F-0001". When the
+  same check prints a "not raised:" line for that pair, the line adds "It closed R-…, which an
+  earlier check raised." before its last sentence; otherwise the close is a line of its own:
+  "kblam put: closed R-63e591a4 (restates_and_extends F-0002 vs F-0001): not raised any more:
+  F-0001 lists F-0002 in depends_on, so it is meant to build on F-0002" (`check` and `audit` print
+  it indented, without `kblam put: `). A change to `depends_on` alone leaves the fingerprint
+  (§5.1) and the state hashes as they were, so it is re-decided by `kblam put` and
+  `kblam check F-x`, but not by `kblam check` with no IDs, `validate --record`, the Stop hook or
+  `kblam audit`, which skip a finding checked at its fingerprint or a pair with a cached answer
+  (§6.5). A link is added through `put` in practice, since the hooks deny other writes to
+  `findings/` (§8).
 - **Item IDs.** A review or rejected item's ID is `R-` and the first 8 hex digits of the sha256 of
   the JSON list [verdict, existing ID, existing fingerprint, new ID, new fingerprint], with nulls
-  for the missing side of a `revision` item, so raising the same item again doesn't duplicate it.
+  for the missing side of a `revision` item, so raising an open item again doesn't duplicate it.
   An unchecked item's ID is `U-` and the same hash of [finding ID, fingerprint].
 - **Resolutions.** `kblam resolve <item> --distinct "<reason>"` closes a review or rejected item
   that Jev misread, closes every other open review or rejected item on the same sides, and records
@@ -1396,9 +1410,12 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
     kind `distinct` or `not_revision`, the reason and the date). Git merges it with the
     `merge=union` driver, and only kblam writes it (the §8 hooks deny other writes). Its sides are
     state hashes (§6.5), so a resolution reaches every clone and survives edits Jev does not see
-    (evidence, quantities, label, title), and it lapses when the claim or scope changes. It holds
-    at any model and prompt. A line that is not a resolution stops every command that reads the
-    file, naming the line (exit 2): skipping it would raise again every item it resolved.
+    (evidence, quantities, label, title), and it lapses when the claim or scope changes. A pair
+    whose resolution lapsed is raised again like any other, and its item then shows the earlier
+    reason and both claims (Review, above); for that display only, the file is looked up by the ID
+    pair in either order at any state hash, so a lapsed resolution never closes an item by itself.
+    It holds at any model and prompt. A line that is not a resolution stops every command that
+    reads the file, naming the line (exit 2): skipping it would raise again every item it resolved.
     `resolve` refuses an item that holds a `quantity_conflict` (§6.3).
   - Before M6.10 a resolution was a row of `.kblam/pairs.sqlite` on (ID, fingerprint) sides, and
     held only on the machine that recorded it. `kblam upgrade` moves each row whose sides are still
@@ -1408,8 +1425,12 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   fingerprint changes.
 - `kblam check` and `kblam audit` run on findings already in the tree, so a reject verdict they
   find is recorded as a review item.
-- `.kblam/review.jsonl` holds one JSON object per item, open or closed; a closed item keeps the
-  time and the reason it closed. kblam rewrites the file whole, under the lock (§7).
+- `.kblam/review.jsonl` is a log of items, one JSON object per line, open or closed; a closed item
+  keeps the time and the reason it closed. Closed lines stay in order and are never replaced or
+  dropped, and at most one line per item ID is open: raising an item whose ID has only closed lines
+  appends a new open line, and an open item replaced by an item of another kind on the same ID
+  closes with the reason "superseded by a re-put at <first 12 hex digits of the new fingerprint>,
+  never adjudicated". kblam rewrites the file whole, under the lock (§7).
 - There is no separate review band below the reject verdicts: at each, the best calibration
   point with precision ≥ 0.5 was the reject point itself (§10.6).
 - **`low_confidence`** comes from a post-hoc look at the calibration pairs, not from a
@@ -1502,16 +1523,16 @@ Every command but `init` takes `--root <dir>` to name the repository root (§4).
 | `kblam validate --record` | check (as `kblam check` with no IDs, so this form may ask Jev) the findings not yet checked at their current fingerprint, then, on a clean result, write `tree.hash` for the current tree: the explicit way to accept a legitimate out-of-band change such as `git pull` or `git checkout`. With no `tree.hash` yet, as on a fresh clone, it asks Jev nothing: it runs the full deterministic validation, records a clean tree, marks every finding as accepted from the repository and creates the registry from any review records present (§8 item 3). `--forget-missing` also drops review record IDs whose records are gone from the registry, printing each (§5.2.6). |
 | `kblam validate --commit` | as `kblam validate`, for the commit being made, with the checks of §8 item 4; what the pre-commit hook runs |
 | `kblam approve-config` | show how `kblam.toml` differs from the last commit (from the template `kblam init` writes when no commit holds it), check it loads, and on an interactive terminal ask a person to approve it for commits on this machine; with no terminal, approve nothing and exit 1 |
-| `kblam check [F-…]` | §6 check of the named findings, or of every finding with no complete check at its current fingerprint; writes nothing under `findings/`; what fires becomes review items |
+| `kblam check [F-…]` | §6 check of the named findings, or of every finding with no complete check at its current fingerprint; writes nothing under `findings/`; what fires becomes review items, each printed with the earlier resolution and both claims when its pair was resolved distinct before (§6.4) |
 | `kblam check --pending` | re-run the check of each finding with an open unchecked item |
-| `kblam audit` | ask every candidate pair and revision question with no cached answer (§6.5); what fires becomes review items |
+| `kblam audit` | ask every candidate pair and revision question with no cached answer (§6.5); what fires becomes review items, printed as `kblam check` prints them |
 | `kblam index` | regenerate `findings/INDEX.md` from frontmatter and write `tree.hash` (by the tree.hash rule, §8). Deterministic: a fixed header line, topics in sorted order, one table row per finding (ID link, title, label, scope) in ID order, no timestamps. |
 | `kblam ack <dependent> <target>` | record the target's current fingerprint in the dependent's `depends_on` after re-reading the target (K3). Edits only that value (round-trip YAML), then rewrites `tree.hash` by the tree.hash rule. `--all <target>` is deliberately absent: each dependent is re-read and acked on its own. `ack` first prints the target's claim as it stood at the recorded fingerprint (the version in git history that has it, found for an old-format stamp too) beside its current claim, so the re-reading has something to read. |
 | `kblam deps <id>` | list the finding's dependents and dependencies, with suspect ones marked |
 | `kblam resolve <item-id> --distinct "<reason>"` | close a review or rejected item that Jev misread, and record the resolution (§6.4) |
 | `kblam rm <id> --merged-into <target>` | remove a finding after a merge moved everything it stated into `<target>` (§8.1). Refused while another finding depends on it (edit each dependent to depend on `<target>` first), while `<target>` is not in the KB, or while one of its quantities is missing from `<target>` with the same value and unit. Under the lock it removes the file and a topic folder left empty, regenerates `INDEX.md`, applies the tree.hash rule and closes the finding's open items; the reason for the removal goes in the commit message. Refused also while a review record that is not retired links the finding; a retired record no longer links, so the refusal hands the dead end to the adjudicator, who retires each record that links it and then merges it into `<target>` (below). Records never follow a removed finding ("`rm` and `renumber` vs review records" below). An adjudicator's command (§8 item 2). |
 | `kblam renumber <path>` | give a new ID to one of two findings that share an ID, which K1 reports after the work of two clones is merged: rewrite that file's `id` and filename, re-key each `depends_on` entry whose recorded fingerprint (in either format, §5.1) shows it means that finding, append a copy under the new ID of each resolution whose state hash shows it means that finding (§6.4), so the verdicts it settled are not raised again, and list the other mentions of the old ID, each with the step that changes one through kblam where it meant the renumbered finding (below). A re-keyed finding's bytes change, so each claim task or checked use bound to it is made stale, and renumber lists each with the rebind command, as `put` does (§5.2.4). Refused when a review record that is not retired links the selected finding; a retired record no longer links, so the dead end goes to the adjudicator, who retires each record that links the selected file and then renumbers it ("`rm` and `renumber` vs review records" below). Records are never edited to follow it. |
-| `kblam items [--reworded] [--stats]` | list the open review, rejected and unchecked items. `--reworded` lists each rejected item whose finding later went in at a different fingerprint while the other side of the pair stayed as it was: a correction or rewording to pass, for the adjudicator to tell apart (§6.4); `put` records the fingerprint that went in when it closes a rejected item. `--stats` counts, per verdict, the items closed as distinct and those closed otherwise (§10.7) |
+| `kblam items [--reworded] [--stats]` | list the open review, rejected and unchecked items, with the earlier resolution and both claims under an item on a pair resolved distinct before (§6.4). `--reworded` lists each rejected item whose finding later went in at a different fingerprint while the other side of the pair stayed as it was: a correction or rewording to pass, for the adjudicator to tell apart (§6.4); `put` records the fingerprint that went in when it closes a rejected item. `--stats` counts, per verdict, the items closed as distinct and those closed otherwise (§10.7) |
 | `kblam recheck [F-…]` | run the `check:` commands (§4) of the named findings, in the order given, or of every finding, in ID order. At an interactive terminal it first shows a person each command that is new, changed, or whose named files changed since its approval, and asks; without one it runs only the approved commands and reports each other one as not approved, printing with it the block from which an agent approves it (the default) or, when `kblam.toml` sets `recheck_person_approval = true`, a line saying that only a person at a terminal approves it ("`kblam recheck`" below) |
 | `kblam recheck F-… --approve <digest>` | approve and run the one check whose block printed that digest: it covers the finding ID, the `check:` string exactly as written and the sha256 of every file the command names, so a changed command or file refuses it and prints the block and digest to approve instead; refused when `kblam.toml` sets `recheck_person_approval = true` |
 | `kblam recheck --list` | print each `check:` command with its approval state on this machine; run nothing |
@@ -1844,13 +1865,15 @@ and are never migrated by `upgrade`; its format-1 tree.hash bridge is §8's only
   recorded exactly the bytes a re-stamp replaced, the edit record follows, so the staged copy still
   puts. An open review, rejected or unchecked item whose every v1 side is its finding's current
   version (a rejected item's new side is its staged file) moves to v2 fingerprints and to the ID a
-  check would now give it; the other open review and unchecked items close as their findings
-  changed, as they would have before, and a rejected one stays open until a put of its finding
-  closes it (§6.4). Checked marks on current versions move to v2, and the rest are dropped. Each
-  resolution in `pairs.sqlite` whose sides are current is appended to `kblam.resolutions.jsonl` with
-  its sides' state hashes (unless the file has it already), and the lapsed ones are dropped. Cached
-  answers under the current wording whose sides are current findings move to their question's own
-  prompt id and the sides' state hashes (§6.5), and the rest are dropped.
+  check would now give it, and where two open items move to one ID the later stays open and the
+  earlier closes as superseded (§6.4); the other open review and unchecked items close as their
+  findings changed, as they would have before, and a rejected one stays open until a put of its
+  finding closes it (§6.4). Checked marks on current versions move to v2, and the rest are
+  dropped. Each resolution in `pairs.sqlite` whose sides are current is appended to
+  `kblam.resolutions.jsonl` with its sides' state hashes (unless the file has it already), and the
+  lapsed ones are dropped. Cached answers under the current wording whose sides are current
+  findings move to their question's own prompt id and the sides' state hashes (§6.5), and the rest
+  are dropped.
 - *The prompt ids.* While `[jev.thresholds]` records the combined `prompt_id` of the current
   wording, `upgrade` prints the per-question ids for a person to record in its place (§6.2) and then
   approve (`approve-config`); it never edits `kblam.toml`. When the recorded `prompt_id` is another

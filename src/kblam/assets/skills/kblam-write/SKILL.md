@@ -285,7 +285,9 @@ item is open:
   other in `depends_on` (a premise you build on), nor against a reported finding when yours is not
   reported, since nothing may build on one. Naming the other finding in the text is not a link, and
   `same_fact`, `cannot_both_be_true` and `quantity_conflict` still apply, so list a premise only
-  because you build on it, not to get past a check. A "not raised:" line needs no action.
+  because you build on it, not to get past a check. A "not raised:" line needs no action. A
+  `depends_on` link on either finding, to a premise you really build on, closes an open
+  `restates_and_extends` item on the pair at the next put or check of either finding.
 - `low_confidence`: Jev could not place the pair; read both findings.
 - Reject verdicts that `kblam check`, `kblam audit` or the Stop hook find on findings already in
   `{{kb_root}}/`.
@@ -323,6 +325,10 @@ write raised, with a written reason. An author sends the item IDs to the librari
   condition, model or quantity), or why it is not a correction, for a later reader. A
   `quantity_conflict` is never resolved: rename the quantity if the two measure different things,
   otherwise fix a value.
+- An item raised again on a pair resolved distinct before shows the earlier reason ("earlier: …
+  were resolved as distinct on …") and, for each finding that changed, its claim then and now.
+  Compare them: resolve it as distinct again only if the earlier reason is still true of the claims
+  as they are now; otherwise act on the item.
 - `kblam items --reworded` lists each rejected item whose finding later went in changed while the
   other finding stayed as it was: the correction the reject asked for, or rewording to get past it.
   Read which.
