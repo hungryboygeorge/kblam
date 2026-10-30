@@ -1369,9 +1369,10 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   as distinct on 2026-10-29 (UTC): "the warm-up figures are measured on different runs"`. A
   version that was never committed shows as "not in the history of HEAD", and when git cannot be
   read or the knowledge base is not in a git repository the claim then is "unknown" and the
-  command's result is unchanged. The adjudicator closes
-  one by editing or merging findings (§8.1), with `kblam rm` when a merge leaves a finding nothing
-  to state (§7), or by resolving it.
+  command's result is unchanged. The adjudicator closes one by editing or merging findings (§8.1),
+  with `kblam rm` when a merge leaves a finding nothing to state (§7), or by resolving it: with
+  `--reaffirm` when the earlier reason is still true of the claims as they are now (Resolutions,
+  below).
 - **Not raised.** A `restates_and_extends` verdict raises no item when either finding lists the
   other in `depends_on`, because the link says one is meant to build on the other, or when the
   existing finding is reported (§4) and the new one is not, because no finding may build on a
@@ -1412,7 +1413,16 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   findings state distinct facts, and the reason names what differs (component, operation,
   condition, model or quantity) for a later reader. For a `revision` item it records that the
   finding states a fact directly rather than correcting an earlier claim, and the reason says why.
-  `resolve` refuses an unchecked item.
+  `kblam resolve <item> --reaffirm`, given instead of `--distinct`, closes an open review item on a
+  pair whose two findings were resolved `distinct` before, at any state hashes: it records a
+  `distinct` resolution at their current state hashes whose reason quotes the earlier one and the
+  date it was first recorded, `reaffirmed: the warm-up figures are measured on different runs
+  (first resolved as distinct on 2026-10-29 UTC)`, and closes items as `--distinct` does. The
+  earlier resolution is the pair's last `distinct` line in the file; when that line is itself a
+  reaffirmation, its first reason and date are carried over, so the reason never nests. The line
+  format is fixed, so the earlier item's ID is not recorded. `--reaffirm` is refused for a
+  `revision` item, which has one side, for a rejected item, whose finding is not installed, and for
+  a pair never resolved `distinct`. `resolve` refuses an unchecked item.
   - `resolve` appends each resolution to `kblam.resolutions.jsonl` at the repository root, a
     committed, append-only file (one JSON object per line: the sides as (ID, state hash) pairs, the
     kind `distinct` or `not_revision`, the reason and the date). Git merges it with the
@@ -1439,7 +1449,8 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   appends a new open line. A review item raised over an open rejected item with the same ID closes
   the rejected one with the reason "superseded by a later item at <first 12 hex digits of the new
   fingerprint>, never adjudicated"; a refused put leaves an open review item with the same ID as it
-  stands. kblam rewrites the file whole, under the lock (§7).
+  stands, and prints that item's line with its ID and "(raised by an earlier check; the refused put
+  leaves it open)". kblam rewrites the file whole, under the lock (§7).
 - On Jev, there was no separate review band below the reject verdicts: at each verdict the best
   calibration point with precision ≥ 0.5 was the reject point itself (§10.6). On Liquid, the
   reject verdicts also chose their reject points at both floors; `restates_and_extends` reaches
@@ -1545,6 +1556,7 @@ Every command but `init` takes `--root <dir>` to name the repository root (§4).
 | `kblam ack <dependent> <target>` | record the target's current fingerprint in the dependent's `depends_on` after re-reading the target (K3). Edits only that value (round-trip YAML), then rewrites `tree.hash` by the tree.hash rule. `--all <target>` is deliberately absent: each dependent is re-read and acked on its own. `ack` first prints the target's claim as it stood at the recorded fingerprint (the version in git history that has it, found for an old-format stamp too) beside its current claim, so the re-reading has something to read. |
 | `kblam deps <id>` | list the finding's dependents and dependencies, with suspect ones marked |
 | `kblam resolve <item-id> --distinct "<reason>"` | close a review or rejected item that Jev misread, and record the resolution (§6.4) |
+| `kblam resolve <item-id> --reaffirm` | close a review item on a pair resolved distinct before, when the earlier reason still holds, recording that resolution again at the findings' current state hashes with its first reason and date (§6.4) |
 | `kblam rm <id> --merged-into <target>` | remove a finding after a merge moved everything it stated into `<target>` (§8.1). Refused while another finding depends on it (edit each dependent to depend on `<target>` first), while `<target>` is not in the KB, or while one of its quantities is missing from `<target>` with the same value and unit. Under the lock it removes the file and a topic folder left empty, regenerates `INDEX.md`, applies the tree.hash rule and closes the finding's open items; the reason for the removal goes in the commit message. Refused also while a review record that is not retired links the finding; a retired record no longer links, so the refusal hands the dead end to the adjudicator, who retires each record that links it and then merges it into `<target>` (below). Records never follow a removed finding ("`rm` and `renumber` vs review records" below). An adjudicator's command (§8 item 2). |
 | `kblam renumber <path>` | give a new ID to one of two findings that share an ID, which K1 reports after the work of two clones is merged: rewrite that file's `id` and filename, re-key each `depends_on` entry whose recorded fingerprint (in either format, §5.1) shows it means that finding, append a copy under the new ID of each resolution whose state hash shows it means that finding (§6.4), so the verdicts it settled are not raised again, and list the other mentions of the old ID, each with the step that changes one through kblam where it meant the renumbered finding (below). A re-keyed finding's bytes change, so each claim task or checked use bound to it is made stale, and renumber lists each with the rebind command, as `put` does (§5.2.4). Refused when a review record that is not retired links the selected finding; a retired record no longer links, so the dead end goes to the adjudicator, who retires each record that links the selected file and then renumbers it ("`rm` and `renumber` vs review records" below). Records are never edited to follow it. |
 | `kblam items [--reworded] [--stats]` | list the open review, rejected and unchecked items, with the earlier resolution and both claims under an item on a pair resolved distinct before (§6.4). `--reworded` lists each rejected item whose finding later went in at a different fingerprint while the other side of the pair stayed as it was: a correction or rewording to pass, for the adjudicator to tell apart (§6.4); `put` records the fingerprint that went in when it closes a rejected item. `--stats` counts, per verdict, the items closed as distinct and those closed otherwise (§10.7) |
@@ -2486,8 +2498,9 @@ librarian's agent type is listed there.
     work runs the way out that refusal prints: retire each record that links the removed finding
     (with the written reason the refusal gives), run the merge, and file each retired record's
     question again against the existing finding (§7).
-  - **Close.** It runs `kblam resolve --distinct` only when Jev misread the item: a pair of
-    distinct facts, or a direct statement read as a correction. It writes the reason for a later
+  - **Close.** It runs `kblam resolve --distinct` (or `--reaffirm`, for a pair resolved before
+    whose earlier reason still holds) only when Jev misread the item: a pair of distinct facts, or
+    a direct statement read as a correction. With `--distinct` it writes the reason for a later
     reader.
   - **Correct.** A finding that its own cited evidence contradicts is corrected with
     `kblam edit`.
@@ -2498,7 +2511,8 @@ librarian's agent type is listed there.
   coordinator; it does not pick a winner.
 - **Items its own writes raise go to the coordinator, with one exception** (user, 2026-09-24). It
   may close a `low_confidence` item that its own merge or correction raised, with
-  `kblam resolve --distinct` and a written reason, when the pair states distinct facts. Every other
+  `kblam resolve --distinct` and a written reason (or `--reaffirm`, for a pair resolved before whose
+  earlier reason still holds), when the pair states distinct facts. Every other
   verdict raised by its own write (`same_fact`, `restates_and_extends`, `cannot_both_be_true`,
   `revision`) goes to the coordinator.
 - Its tools and any research workers it uses are the deployment's (Appendix C). Its boundary is kept

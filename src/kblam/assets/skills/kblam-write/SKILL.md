@@ -334,8 +334,10 @@ write raised, with a written reason. An author sends the item IDs to the librari
   otherwise fix a value.
 - An item raised again on a pair resolved distinct before shows the earlier reason ("earlier: …
   were resolved as distinct on …") and, for each finding that changed, its claim then and now.
-  Compare them: resolve it as distinct again only if the earlier reason is still true of the claims
-  as they are now; otherwise act on the item.
+  Compare them. Only if the earlier reason is still true of the claims as they are now, run
+  `kblam resolve R-XXXXXXXX --reaffirm`, which records that reason again. Otherwise act on the item,
+  or, if the two state distinct facts for a different reason, resolve it with a new `--distinct`
+  reason.
 - `kblam items --reworded` lists each rejected item whose finding later went in changed while the
   other finding stayed as it was: the correction the reject asked for, or rewording to get past it.
   Read which.
