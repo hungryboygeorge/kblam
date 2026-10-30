@@ -1361,7 +1361,8 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   the adjudicator can judge whether the change matters: `earlier: F-0002 and F-0001 were resolved
   as distinct on 2026-10-29 (UTC): "the warm-up figures are measured on different runs"`. A
   version that was never committed shows as "not in the history of HEAD", and when git cannot be
-  read the claim then is "unknown" and the command's result is unchanged. The adjudicator closes
+  read or the knowledge base is not in a git repository the claim then is "unknown" and the
+  command's result is unchanged. The adjudicator closes
   one by editing or merging findings (§8.1), with `kblam rm` when a merge leaves a finding nothing
   to state (§7), or by resolving it.
 - **Not raised.** A `restates_and_extends` verdict raises no item when either finding lists the
@@ -1410,12 +1411,12 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
     kind `distinct` or `not_revision`, the reason and the date). Git merges it with the
     `merge=union` driver, and only kblam writes it (the §8 hooks deny other writes). Its sides are
     state hashes (§6.5), so a resolution reaches every clone and survives edits Jev does not see
-    (evidence, quantities, label, title), and it lapses when the claim or scope changes. A pair
-    whose resolution lapsed is raised again like any other, and its item then shows the earlier
-    reason and both claims (Review, above); for that display only, the file is looked up by the ID
-    pair in either order at any state hash, so a lapsed resolution never closes an item by itself.
-    It holds at any model and prompt. A line that is not a resolution stops every command that
-    reads the file, naming the line (exit 2): skipping it would raise again every item it resolved.
+    (evidence, quantities, label, title), and it lapses when the claim or scope changes. It holds
+    at any model and prompt. A pair whose resolution lapsed is raised again like any other, and its
+    item then shows the earlier reason and both claims (Review, above); for that display only, the
+    file is looked up by the ID pair in either order at any state hash, so a lapsed resolution never
+    closes an item by itself. A line that is not a resolution stops every command that reads the
+    file, naming the line (exit 2): skipping it would raise again every item it resolved.
     `resolve` refuses an item that holds a `quantity_conflict` (§6.3).
   - Before M6.10 a resolution was a row of `.kblam/pairs.sqlite` on (ID, fingerprint) sides, and
     held only on the machine that recorded it. `kblam upgrade` moves each row whose sides are still
@@ -1428,9 +1429,10 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
 - `.kblam/review.jsonl` is a log of items, one JSON object per line, open or closed; a closed item
   keeps the time and the reason it closed. Closed lines stay in order and are never replaced or
   dropped, and at most one line per item ID is open: raising an item whose ID has only closed lines
-  appends a new open line, and an open item replaced by an item of another kind on the same ID
-  closes with the reason "superseded by a re-put at <first 12 hex digits of the new fingerprint>,
-  never adjudicated". kblam rewrites the file whole, under the lock (§7).
+  appends a new open line. A review item raised over an open rejected item with the same ID closes
+  the rejected one with the reason "superseded by a later item at <first 12 hex digits of the new
+  fingerprint>, never adjudicated"; a refused put leaves an open review item with the same ID as it
+  stands. kblam rewrites the file whole, under the lock (§7).
 - There is no separate review band below the reject verdicts: at each, the best calibration
   point with precision ≥ 0.5 was the reject point itself (§10.6).
 - **`low_confidence`** comes from a post-hoc look at the calibration pairs, not from a
