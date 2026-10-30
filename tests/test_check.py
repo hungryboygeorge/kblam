@@ -1074,8 +1074,28 @@ def test_recording_a_review_item_over_an_open_item_of_another_kind_closes_it(kb)
     closed, opened = load_items(kb.cfg)
     assert (closed.id, closed.kind, closed.status, closed.close_reason) == (
         previous.id, "rejected", "closed",
-        f"superseded by a re-put at {fps['F-0002'][:12]}, never adjudicated")
+        f"superseded by a later item at {fps['F-0002'][:12]}, never adjudicated")
     assert (opened.id, opened.kind, opened.status) == (previous.id, "review", "open")
+
+
+def test_a_refused_put_leaves_the_open_review_item_of_a_finding_still_in_the_tree(jkb, capsys):
+    """The review item `kblam check` raised stays exactly as it stands: the refusal records nothing over it,
+    closes nothing, and `validate` keeps failing on it."""
+    jkb.add("F-0001", "motor", E1)
+    jkb.add("F-0002", "drift", N)
+    jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
+    assert run(jkb, "check", "F-0002") == 1
+    item_id, = open_ids(jkb)
+    capsys.readouterr()
+
+    assert run(jkb, "put", str(edit_finding(jkb.cfg, "F-0002"))) == 4  # unchanged, so the check refuses it
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("reject same_fact F-0002 vs F-0001 (p 0.93, confidence 0.91): ")
+    assert not any(line.startswith("rejected R-") for line in out)  # no rejected item was recorded
+    assert [(i.id, i.kind, i.status, i.close_reason) for i in load_items(jkb.cfg)] == [
+        (item_id, "review", "open", None)]  # one line, still open, never closed as superseded
+    assert run(jkb, "validate") == 1
+    assert item_id in capsys.readouterr().out  # named, and it still fails
 
 
 def test_an_empty_record_keeps_duplicate_closed_lines(kb):
@@ -1139,6 +1159,8 @@ def test_a_re_raised_pair_shows_the_earlier_resolution_and_the_changed_claim(jkb
         f"\"{RESOLVED_REASON}\"",
         f"kblam put:   F-0002 claim then: \"{N}\"",
         f"kblam put:   F-0002 claim now: \"{N2}\""]  # F-0001's claim and scope did not change
+    assert not any(line.startswith("kblam put:   F-0001") for line in out[at + 4:])
+    # F-0001's state hash is the resolved one, so it gets no side lines
 
     assert run(jkb, "check", "F-0002") == 1  # the item is still open
     out = capsys.readouterr().out.splitlines()
@@ -1183,6 +1205,21 @@ def test_a_git_failure_shows_the_unknown_line_and_leaves_the_exit_status(jkb, ca
     out = capsys.readouterr().out
     assert ("kblam put:   F-0002 claim then: unknown, because git could not be read "
             "(git log took longer than 10s)") in out
+    assert f"kblam put:   F-0002 claim now: \"{N2}\"" in out
+
+
+@needs_git
+def test_a_knowledge_base_that_is_not_a_git_repository_says_so(jkb, capsys, monkeypatch):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(jkb.root.parent))  # kb.root is not in a repository
+    item_id = restates_item(jkb)
+    assert run(jkb, "resolve", item_id, "--distinct", RESOLVED_REASON) == 0
+    jkb.fake.relations[(E1, N2)] = ("restates_and_extends", 0.60, 0.70)
+    capsys.readouterr()
+
+    assert run(jkb, "put", str(rewrite_claim(jkb, "F-0002", N, N2))) == 0
+    out = capsys.readouterr().out
+    assert ("kblam put:   F-0002 claim then: unknown, because the knowledge base is not in a git repository"
+            ) in out
     assert f"kblam put:   F-0002 claim now: \"{N2}\"" in out
 
 

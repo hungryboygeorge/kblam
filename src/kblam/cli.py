@@ -652,6 +652,9 @@ def _cmd_upgrade(cfg, args) -> int:
     if result.items_closed:
         out.append(f"kblam upgrade: closed {len(result.items_closed)} item(s) whose finding changed since it was "
                    f"raised: {', '.join(result.items_closed)}")
+    if result.items_superseded:
+        out.append(f"kblam upgrade: closed {len(result.items_superseded)} older open item(s) that now share an ID "
+                   f"with a later open item, which stays open: {', '.join(result.items_superseded)}; nothing to do")
     if result.marks_moved or result.marks_dropped:
         out.append(f"kblam upgrade: carried {result.marks_moved} checked mark(s) over to v2 fingerprints"
                    + (f"; dropped {result.marks_dropped} for versions no longer in the KB" if result.marks_dropped

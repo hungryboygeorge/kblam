@@ -14,6 +14,7 @@ from kblam.review import ReviewItem, current_fingerprints, load_items, save_item
 from kblam.store import edit_finding
 from kblam.view import load_view
 
+from conftest import finding_text
 from test_check import E1, N, THRESHOLDS, jkb, run, set_config, stage  # noqa: F401 (jkb is a fixture)
 
 CLAIM_A = "The two sensor curve types agree to about 0.1%, so they are not two analog gains."
@@ -87,7 +88,34 @@ def test_items_shows_the_earlier_resolution_and_the_changed_claim(kb, capsys, mo
         f"  earlier: F-0002 and F-0001 were resolved as distinct on {today} (UTC): \"different runs\"",
         "  F-0002 claim then: \"The old claim.\"",
         f"  F-0002 claim now: \"{N}\""]  # F-0001's state is the one the resolution recorded: nothing changed
+    assert len(out) == 5  # the item line, its three history lines, the count
     assert out[-1].startswith("kblam items: 1 open item(s) (1 review)")
+
+
+def test_items_says_a_claim_is_unknown_when_several_findings_have_the_id(kb, capsys, monkeypatch):
+    """A merge of two clones can leave two files with one ID (a K1 state). Neither is "the" finding, so
+    items does not print either one's claim as the claim the item was raised against."""
+    kb.add("F-0001", "motor", E1)
+    kb.add("F-0002", "drift", N)
+    kb.write("findings/calibration/F-0001-motor-copy.md", finding_text("F-0001", CLAIM_A))
+    resolutions.append(kb.cfg, resolutions.resolution(
+        resolutions.DISTINCT, [("F-0001", "a" * 12), ("F-0002", "c" * 12)], "different runs"))
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    monkeypatch.setattr("kblam.store.claim_at_state", lambda cfg, finding_id, state: "The old claim.")
+    save_items(kb.cfg, [ReviewItem("R-00000001", "rejected", "open", "F-0002", "00000000000d", "F-0001",
+                                   "00000000000b", "same_fact", message="m", created="t",
+                                   new_state="c" * 12, existing_state="b" * 12)])
+    capsys.readouterr()
+
+    assert run(kb, "items") == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[1:4] == [
+        f"  earlier: F-0002 and F-0001 were resolved as distinct on {today} (UTC): \"different runs\"",
+        "  F-0001 claim then: \"The old claim.\"",
+        "  F-0001 claim now: unknown, because 2 findings have this ID; kblam validate names them"]
+    assert run(kb, "validate") == 1  # the command the line names does name them
+    out = capsys.readouterr().out
+    assert "F-0001-motor.md" in out and "F-0001-motor-copy.md" in out
 
 
 # --- --reworded ---------------------------------------------------------------------------------

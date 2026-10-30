@@ -70,6 +70,7 @@ class UpgradeResult:
     kept_because: str | None = None    # why not, when recorded is False: one of the KEPT_* reasons
     items_rekeyed: list[tuple[str, str]] = field(default_factory=list)  # (old ID, new ID)
     items_closed: list[str] = field(default_factory=list)       # open items whose finding changed since
+    items_superseded: list[str] = field(default_factory=list)   # older open lines a re-key gave a later line's ID
     marks_moved: int = 0
     marks_dropped: int = 0
     resolutions_moved: int = 0
@@ -83,8 +84,9 @@ class UpgradeResult:
     @property
     def changed(self) -> bool:
         return bool(self.restamped or self.staged or self.edit_records or self.items_rekeyed or self.items_closed
-                    or self.marks_moved or self.marks_dropped or self.resolutions_moved or self.resolutions_present
-                    or self.resolutions_lapsed or self.answers_moved or self.answers_dropped)
+                    or self.items_superseded or self.marks_moved or self.marks_dropped or self.resolutions_moved
+                    or self.resolutions_present or self.resolutions_lapsed or self.answers_moved
+                    or self.answers_dropped)
 
 
 # --- what is old -----------------------------------------------------------------------------------
@@ -280,7 +282,8 @@ def _upgrade_items(cfg: Config, view, readable: dict[str, Finding], staged: dict
     staged file) moves to v2 fingerprints and takes the ID a check would give it now. The other open review
     and unchecked items close as their finding changed since they were raised, as they would have under v1
     (review.reconcile); a rejected one stays open until a put of its finding closes it (SPEC §6.4).
-    Of two open lines a re-key gives one ID, the later one stays open and the earlier closes as superseded.
+    Of two open lines a re-key gives one ID, the later one stays open and the earlier closes as superseded,
+    which `items_superseded` reports apart from `items_closed`.
     `items` is every item in review.jsonl."""
     separator = cfg.scope_separator
     touched = False
@@ -307,16 +310,21 @@ def _upgrade_items(cfg: Config, view, readable: dict[str, Finding], staged: dict
         touched = True
     was_open = {id(item) for item in items if item.open}
     seen: dict[str, review.ReviewItem] = {}
+    superseded: list[review.ReviewItem] = []
     for item in items:  # a re-key can give two open lines one ID (M6.12): the later line is the open one
         if not item.open:
             continue
         earlier = seen.get(item.id)
         if earlier is not None:
-            earlier.close(f"superseded by a re-put at {item.new_fp[:12]}, never adjudicated")
+            earlier.close(f"superseded by a later item at {item.new_fp[:12]}, never adjudicated")
+            superseded.append(earlier)
         seen[item.id] = item
     review.reconcile(items, review.current_fingerprints(view))
-    result.items_closed = [item.id for item in items if id(item) in was_open and not item.open]
-    if touched or result.items_closed:
+    gone = {id(item) for item in superseded}
+    result.items_superseded = [item.id for item in superseded]
+    result.items_closed = [item.id for item in items if id(item) in was_open and not item.open
+                           and id(item) not in gone]
+    if touched or result.items_closed or result.items_superseded:
         review.save_items(cfg, items)
 
 

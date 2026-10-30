@@ -110,7 +110,7 @@ def item_id_of(item: ReviewItem) -> str:
 
 
 def _item_id(v: Verdict) -> str:
-    """§6.4: the verdict and both (ID, fingerprint) sides, so raising the same item again does not
+    """§6.4: the verdict and both (ID, fingerprint) sides, so raising an open item again does not
     duplicate it. A rejected item hashes the same parts as the review item for that pair."""
     return "R-" + _short_hash([v.verdict, v.existing_id, v.existing_fp, v.new_id, v.new_fp])
 
@@ -207,7 +207,8 @@ def _claim_lines(cfg: Config, item: ReviewItem, view: KBView, finding_id: str, t
     """One side's claim at the state the pair was resolved at, and now. `cache` is keyed by (finding ID,
     state hash) and kept for one command, so each git walk runs at most once per command. git never makes
     the command fail: a walk that cannot run prints the "unknown" line (the ack precedent, SPEC §7)."""
-    from kblam.store import claim_at_state  # avoid an import cycle: store imports review
+    from kblam.gitdir import git_common_dir  # a filesystem read, like the hook's fast path
+    from kblam.store import GitUnavailable, claim_at_state  # avoid an import cycle: store imports review
 
     key = (finding_id, then_state)
     if key not in cache:
@@ -217,7 +218,10 @@ def _claim_lines(cfg: Config, item: ReviewItem, view: KBView, finding_id: str, t
             cache[key] = exc
     then = cache[key]
     if isinstance(then, Exception):
-        lines = [f"{finding_id} claim then: unknown, because git could not be read ({then})"]
+        if isinstance(then, GitUnavailable) and git_common_dir(cfg.repo_root) is None:
+            lines = [f"{finding_id} claim then: unknown, because the knowledge base is not in a git repository"]
+        else:
+            lines = [f"{finding_id} claim then: unknown, because git could not be read ({then})"]
     elif then is None:
         lines = [f"{finding_id} claim then: not in the history of HEAD (that version was never committed)"]
     else:
@@ -225,9 +229,14 @@ def _claim_lines(cfg: Config, item: ReviewItem, view: KBView, finding_id: str, t
     if item.kind == "rejected" and finding_id == item.new_id:
         lines.append(f"{finding_id} claim now: the staged version that was refused")  # no tree copy exists
     else:
-        finding = next((f for f in view.findings if f.file_id == finding_id), None)
-        lines.append(f"{finding_id} claim now: \"{finding.claim}\"" if finding is not None
-                     else f"{finding_id} claim now: not in the knowledge base")
+        installed = [f for f in view.findings if f.file_id == finding_id]
+        if len(installed) == 1:
+            lines.append(f"{finding_id} claim now: \"{installed[0].claim}\"")
+        elif installed:  # a merge of two clones can leave two files with one ID: neither is "the" finding
+            lines.append(f"{finding_id} claim now: unknown, because {len(installed)} findings have this ID; "
+                         f"kblam validate names them")
+        else:
+            lines.append(f"{finding_id} claim now: not in the knowledge base")
     return lines
 
 
@@ -286,7 +295,7 @@ def record(cfg: Config, view: KBView, results: list[CheckResult], *, reject_as_r
                 item = previous
             else:
                 if previous is not None:  # an open line of another kind at this ID: close it, keep the record
-                    previous.close(f"superseded by a re-put at {item.new_fp[:12]}, never adjudicated")
+                    previous.close(f"superseded by a later item at {item.new_fp[:12]}, never adjudicated")
                 items.append(item)
             opened.append(item)
         for rule in result.not_raised:  # the pair's shape now rules the verdict out (§6.4, M6.12)
@@ -326,7 +335,7 @@ def record(cfg: Config, view: KBView, results: list[CheckResult], *, reject_as_r
                 unchecked = previous
             else:
                 if previous is not None:
-                    previous.close(f"superseded by a re-put at {unchecked.new_fp[:12]}, never adjudicated")
+                    previous.close(f"superseded by a later item at {unchecked.new_fp[:12]}, never adjudicated")
                 items.append(unchecked)
         else:
             for item in items:
@@ -344,7 +353,9 @@ def record_rejected(cfg: Config, check: CheckResult) -> list[ReviewItem]:
     """`put` was refused by the Jev check (§6.4): record each rejecting verdict as a rejected item and
     close the finding's open rejected items raised at another fingerprint of the staged file. An item
     already open on the same verdict, pair and kind is left as it stands, except that one recorded before
-    M6.10 gains the sides' state hashes, which resolving it needs.
+    M6.10 gains the sides' state hashes, which resolving it needs; an open line of another kind at the
+    same ID (`check` or `audit` raised its review item for a finding still in the tree) is left as it
+    stands too: a refused put records nothing over it.
 
     The file is a log: a closed line is never replaced, so a refused put whose item was closed before
     appends a new rejected item. A `quantity_conflict` records nothing. Call under the lock; `findings/`
@@ -360,9 +371,11 @@ def record_rejected(cfg: Config, check: CheckResult) -> list[ReviewItem]:
             item = previous  # the same verdict on the same pair at the same fingerprints
             if item.new_state is None:  # recorded before M6.10: add what kblam resolve records (§6.4)
                 item.new_state, item.existing_state, stamped = verdict.new_state, verdict.existing_state, True
+        elif previous is not None:
+            # An open line of another kind at this ID was raised by a check for a finding still in the tree;
+            # a refused put replaces nothing, so it stays exactly as it stands.
+            continue
         else:
-            if previous is not None:  # an open line of another kind at this ID: close it, keep the record
-                previous.close(f"superseded by a re-put at {item.new_fp[:12]}, never adjudicated")
             items.append(item)
             reopened.append(item)
     for item in items:

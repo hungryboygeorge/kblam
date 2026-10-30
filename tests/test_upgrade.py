@@ -372,9 +372,13 @@ def test_upgrade_keeps_the_later_open_line_when_a_re_key_gives_two_the_same_id(k
     capsys.readouterr()
 
     assert run(kb, "upgrade") == 0
+    out = capsys.readouterr().out
     closed, opened = load_items(kb.cfg)
     assert [(closed.id, closed.status), (opened.id, opened.status)] == [(moved.id, "closed"), (moved.id, "open")]
-    assert closed.close_reason == (f"superseded by a re-put at {v2_of(kb, 'F-0002')[:12]}, " f"never adjudicated")
+    assert closed.close_reason == (f"superseded by a later item at {v2_of(kb, 'F-0002')[:12]}, " f"never adjudicated")
+    assert (f"kblam upgrade: closed 1 older open item(s) that now share an ID with a later open item, which stays "
+            f"open: {moved.id}; nothing to do") in out
+    assert "whose finding changed since it was raised" not in out
 
 
 def test_after_upgrade_checked_marks_and_cached_answers_ask_jev_nothing_again(jkb, capsys):
