@@ -468,7 +468,7 @@ reference, and the first state that applies is its state:
 - `current`: the working file matches `sha256`;
 - `pinned`: the verified blob (read with `git -C <repo> cat-file blob <blob>`) matches `sha256`,
   or the snapshot hashes to it exactly;
-- `stale`: the reference is provisional and the working file has other bytes;
+- `stale`: the reference is provisional and the working file does not match `sha256`;
 - `unavailable`: the reference is pinned but no copy with those bytes can be read, or it is
   provisional and the working file is missing.
 
@@ -487,8 +487,9 @@ ones checked. Validation reports stale and unavailable references and never rewr
 A command pins a file automatically only when the blob at its worktree's `HEAD` matches the
 working file's `sha256`, so a CRLF checkout of an LF blob (`core.autocrlf=true`, or an `eol`
 attribute) is pinned to that blob. A working file that the blob does not match (uncommitted
-changes, for example) stays provisional, and a snapshot is the way to pin it. A
-**snapshot** is a project-owned file of the knowledge base's own repository, outside every other
+changes, for example) stays provisional, and a snapshot is the way to pin it.
+`challenge new --rev COMMIT` pins the blob that COMMIT holds at the path directly; the working
+file plays no part. A **snapshot** is a project-owned file of the knowledge base's own repository, outside every other
 source repository and outside the findings root, the review root, `.kblam/` and every `history_dirs`
 entry, and never the source file itself; it is checked by content hash;
 kblam never creates or rewrites one.
@@ -633,9 +634,10 @@ decisions: []
   `put` refuse it. kblam never re-targets another occurrence. A binary source (a NUL byte, or not
   UTF-8) cannot be challenged in schema 1.
 - **Capture and narrowing.** `challenge new --lines A-B` captures lines A–B exactly (no final
-  newline) as the assertion text. Before the first `put`, the author may narrow `text` to a
-  non-empty substring of the captured lines, and `lines` to lines within the captured ones
-  (§5.2.5). After the first `put`, the assertion never changes.
+  newline) as the assertion text. With `--rev COMMIT`, lines A–B are lines of the file's text as
+  committed at COMMIT, and `occurrence` is counted in that text. Before the first `put`, the
+  author may narrow `text` to a non-empty substring of the captured lines, and `lines` to lines
+  within the captured ones (§5.2.5). After the first `put`, the assertion never changes.
 - **Evaluation.** The source reference is resolved as in §5.2.2. An available source gives the bytes
   in which the assertion's sha256, occurrence and uniqueness are checked. A stale or unavailable
   source is reported as "the source changed since source-challenge-0001 was written", "the working
@@ -647,7 +649,7 @@ decisions: []
   "restore the pinned bytes of <path>". A reference is available again once that file holds those
   bytes, whether the record pins them by a commit or by a snapshot. A judgement never carries from
   one version to another: a changed source needs a new challenge, and the old one is retired
-  (`decide --status stale`).
+  (`decide --status stale`); a challenge on an earlier committed version is made with `--rev`.
 - **Basis.** A basis entry with the source's canonical key and no pin of its own is read at the
   source's pin, and its `sha256` must equal `source.sha256`, so checking out another commit does
   not make it stale. Any other entry resolves on its own. An open challenge already needs at least
@@ -810,12 +812,12 @@ output, in the same order.
 
 **K14, affected uses.** K10 and K14 share one match result per verbatim excerpt. It holds the
 quoted text, the canonical key of the cited source, the raw source identity (the sha256 of the
-bytes matched against), and every half-open span, in the source's LF-normalised text, at which
-the excerpt matches within the cited range. An offset tag (`:@0x`) is matched in the raw bytes,
-and the match is mapped to the normalised text. K10 and K14 read each cited source once per
-validation and judge the same bytes, so a source changing during a run cannot make them disagree.
-A ` hex` tag is checked by K10 but provides no assertion spans to K14: schema 1 cannot challenge a
-binary source. K10's accept/reject behaviour and messages are unchanged.
+bytes matched against), with its line-ending forms (§5.2.2), and every half-open span, in the
+source's LF-normalised text, at which the excerpt matches within the cited range. An offset tag
+(`:@0x`) is matched in the raw bytes, and the match is mapped to the normalised text. K10 and
+K14 read each cited source once per validation and judge the same bytes, so a source changing
+during a run cannot make them disagree. A ` hex` tag is checked by K10 but provides no assertion
+spans to K14: schema 1 cannot challenge a binary source. K10's accept/reject behaviour and messages are unchanged.
 
 kblam indexes the confirmed challenges by their source's canonical key. It then takes each excerpt
 that K10 verified as text (not a failure, not binary-exempt, not a hex byte rendering), and checks
@@ -953,7 +955,7 @@ copy time. `.kblam/review-receipts/` is kblam's state and is guarded like the re
 
 | Command | Contract |
 |---|---|
-| `kblam challenge new <source-path> --lines A-B --by NAME` | stage `source-challenge-NNNN.yaml` with the source reference (pinned when the §5.2.2 rule allows, else provisional), the captured assertion with its sha256 and occurrence, and blank `proposition`, `classification`, `basis`, `usable` and `limits`; write the allocation receipt; print the path |
+| `kblam challenge new <source-path> --lines A-B [--rev COMMIT] --by NAME` | stage `source-challenge-NNNN.yaml` with the source reference (pinned when the §5.2.2 rule allows, else provisional), the captured assertion with its sha256 and occurrence, and blank `proposition`, `classification`, `basis`, `usable` and `limits`; write the allocation receipt; print the path. With `--rev COMMIT` (a hash, branch, tag or `HEAD~N`, resolved in the file's own repository), the assertion and `sha256` come from the file as committed at COMMIT, and the source is pinned to that blob, whatever the working file holds; a path that is no file at COMMIT is refused |
 | `kblam challenge edit source-challenge-…` | stage a copy of an open challenge, with an edit-base receipt |
 | `kblam challenge pin source-challenge-… --expect D [--snapshot PATH]` | only for an open challenge with an available source: pin it to the owning worktree's `HEAD` commit, when that commit's blob at the path matches `source.sha256` (§5.2.2), or record a snapshot whose bytes hash to it exactly; refuse otherwise. It changes only the pin fields and appends no decision. |
 | `kblam challenge show source-challenge-…` | the subject digest, the source version and its state, the assertion text, the basis, the usable remainder, the limits, the linked findings and the decisions |

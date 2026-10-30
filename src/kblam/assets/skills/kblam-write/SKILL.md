@@ -126,6 +126,11 @@ remains `usable` and its `limits`, then put it. Before the first put the asserti
 inside the captured lines, never widened; after it the assertion never changes, and a source that
 changed needs a new challenge, with the old one retired.
 
+When the text you challenge is in an earlier or upstream commit but the working file has since been
+rewritten or deleted, add `--rev COMMIT` (a hash, branch, tag or `HEAD~N`): lines A-B are then read
+from the file as committed at COMMIT, and the record is pinned to that commit's blob. A finding that
+quotes the newer working text relates to such a challenge only as another version (K14).
+
 An independent reviewer reads the record, fixes the source version and decides - in that order,
 because pinning changes the subject digest that `--expect D` takes:
 
