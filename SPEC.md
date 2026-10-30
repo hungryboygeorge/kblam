@@ -489,7 +489,7 @@ working file's `sha256`, so a CRLF checkout of an LF blob (`core.autocrlf=true`,
 attribute) is pinned to that blob. A working file that the blob does not match (uncommitted
 changes, for example) stays provisional, and a snapshot is the way to pin it.
 `challenge new --rev COMMIT` pins the blob that COMMIT holds at the path directly; the working
-file plays no part. A **snapshot** is a project-owned file of the knowledge base's own repository, outside every other
+file may differ from it or be missing, but a directory at the path is refused. A **snapshot** is a project-owned file of the knowledge base's own repository, outside every other
 source repository and outside the findings root, the review root, `.kblam/` and every `history_dirs`
 entry, and never the source file itself; it is checked by content hash;
 kblam never creates or rewrites one.
@@ -955,7 +955,7 @@ copy time. `.kblam/review-receipts/` is kblam's state and is guarded like the re
 
 | Command | Contract |
 |---|---|
-| `kblam challenge new <source-path> --lines A-B [--rev COMMIT] --by NAME` | stage `source-challenge-NNNN.yaml` with the source reference (pinned when the §5.2.2 rule allows, else provisional), the captured assertion with its sha256 and occurrence, and blank `proposition`, `classification`, `basis`, `usable` and `limits`; write the allocation receipt; print the path. With `--rev COMMIT` (a hash, branch, tag or `HEAD~N`, resolved in the file's own repository), the assertion and `sha256` come from the file as committed at COMMIT, and the source is pinned to that blob, whatever the working file holds; a path that is no file at COMMIT is refused |
+| `kblam challenge new <source-path> --lines A-B [--rev COMMIT] --by NAME` | stage `source-challenge-NNNN.yaml` with the source reference (pinned when the §5.2.2 rule allows, else provisional), the captured assertion with its sha256 and occurrence, and blank `proposition`, `classification`, `basis`, `usable` and `limits`; write the allocation receipt; print the path. With `--rev COMMIT` (a hash, branch, tag or `HEAD~N`, resolved in the file's own repository), the assertion and `sha256` come from the file as committed at COMMIT, and the source is pinned to that blob even when the working file differs or is missing; a path that is a directory in the working tree, or no file at COMMIT, is refused |
 | `kblam challenge edit source-challenge-…` | stage a copy of an open challenge, with an edit-base receipt |
 | `kblam challenge pin source-challenge-… --expect D [--snapshot PATH]` | only for an open challenge with an available source: pin it to the owning worktree's `HEAD` commit, when that commit's blob at the path matches `source.sha256` (§5.2.2), or record a snapshot whose bytes hash to it exactly; refuse otherwise. It changes only the pin fields and appends no decision. |
 | `kblam challenge show source-challenge-…` | the subject digest, the source version and its state, the assertion text, the basis, the usable remainder, the limits, the linked findings and the decisions |
@@ -1005,9 +1005,9 @@ A section with no records reads `None.`. Cells are escaped as in the findings in
 - *Challenge.* A researcher who doubts a source runs `challenge new`, fills the staged record,
   `put`s it, and sends the ID to an independent reviewer (the coordinator or librarian, §8.1). The
   reviewer reads the original bytes or vendor text independently of the challenged interpretation,
-  pins the source (`challenge pin`, or a snapshot), and `decide`s `confirmed` or `rejected`. A
-  confirmed challenge that needs changing is replaced: a new challenge, and the old one retired by
-  an independent reviewer.
+  pins the source unless it is pinned already (`challenge pin`, or a snapshot), and `decide`s
+  `confirmed` or `rejected`. A confirmed challenge that needs changing is replaced: a new
+  challenge, and the old one retired by an independent reviewer.
 - *Affected findings.* After a confirmation, `challenge uses` lists the affected excerpts. Each
   finding is edited: the claim narrowed to what the usable remainder supports, or the excerpt
   removed. Where only the raw bytes are used, anyone drafts a use with `use review --proponent
@@ -2984,8 +2984,9 @@ items are recorded only since commit `af316b5`), this document has no counts yet
    - Proposed challenges and tasks from a working document are imported as `open` records through
      `challenge new`/`task new` and `put`, never as already confirmed.
    - Reviewers pin source versions, read the primary evidence, and `decide` each challenge
-     `confirmed` or `rejected`. A source that is absent or cannot be pinned leaves its challenge
-     open and provisional, and its `limits` state the limitation.
+     `confirmed` or `rejected`. A source missing from the working tree is challenged at a commit
+     that holds it (`challenge new --rev`); one that cannot be pinned leaves its challenge open
+     and provisional, and its `limits` state the limitation.
    - For each confirmed challenge, `kblam challenge uses` lists the affected excerpts. A finding
      that quotes a challenged interpretation is edited through `kblam edit`/`put` (or gets a checked
      use record review when only the raw bytes are used) before the migration counts as complete.
