@@ -258,18 +258,23 @@ def _cmd_put(cfg, args) -> int:
     if result.rejected:
         items = {(i.verdict, i.existing_id): i for i in result.rejected_items}
         ledger, cache = resolutions.load(cfg), {}
-        open_reviews = None
+        open_items = None
         for verdict in result.check.verdicts:
             item = items.get((verdict.verdict, verdict.existing_id))
             note = ""
             if item is None and verdict.mode == "reject":
-                # The refused put recorded nothing over the review item an earlier check raised at this ID, so
-                # name that item: otherwise the agent sees no R-… to send to the adjudicator (SPEC §6.4).
-                if open_reviews is None:
-                    open_reviews = {i.id: i for i in load_items(cfg) if i.open and i.kind == "review"}
-                item = open_reviews.get(review_item(verdict).id)
-                if item is not None:
-                    note = " (raised by an earlier check; the refused put leaves it open)"
+                # The refused put recorded nothing over an item an earlier check, audit or refused put left
+                # open at this ID, so name that item: otherwise the agent sees no R-… to send to the
+                # adjudicator (SPEC §6.4).
+                if open_items is None:
+                    open_items = {i.id: i for i in load_items(cfg) if i.open}
+                earlier = open_items.get(review_item(verdict).id)
+                if earlier is not None and earlier.kind == "review":
+                    item = earlier
+                    note = "; it was raised by an earlier check or audit, and the refused put leaves it open"
+                elif earlier is not None and earlier.kind == "rejected":
+                    item = earlier
+                    note = "; it was recorded by an earlier refused put and is still open"
             print(item.describe() + note if item else f"{verdict.mode} {verdict.describe()}")
             if item is not None:
                 for line in history_lines(cfg, item, result.view, ledger, cache):

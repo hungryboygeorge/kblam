@@ -24,7 +24,7 @@ from kblam import resolutions
 from kblam.check import (CONFLICT, QUANTITY_CONFLICT, RESTATES, REVISION, SAME_FACT, Checker, CheckResult,
                          Verdict, not_raised_rule)
 from kblam.config import Config
-from kblam.finding import ID_RE, Finding, fingerprint, id_number
+from kblam.finding import FILENAME_RE, ID_RE, Finding, fingerprint, id_number
 from kblam.jev import CACHE_NAME, PairCache, Side
 from kblam.view import KBView, load_view
 from kblam.writes import locked
@@ -471,18 +471,34 @@ def audit(cfg: Config, *, client_factory=None) -> list[Recorded]:
         return record(cfg, load_view(cfg), results, reject_as_review=True)
 
 
-def _state_in_tree(item: ReviewItem, findings: dict[str, Finding], fps: dict[str, str], finding_id: str,
-                   fp: str) -> str:
+def _state_in_tree(cfg: Config, item: ReviewItem, findings: dict[str, Finding], fps: dict[str, str],
+                   finding_id: str, fp: str) -> str:
     """The state hash of one side of an item recorded before M6.10, which carries none: the state of
     `finding_id` in the tree, when it is there at the item's fingerprint. The fingerprint covers the
     claim and the scope, so that is the state Jev was asked about."""
     if fps.get(finding_id) == fp:
         return Side.of(findings[finding_id], "").state_hash  # the state hash reads no fingerprint
+    staged = _staged_finding(cfg, finding_id)
     raise ReviewError(
         f"{item.id} was recorded by an older kblam, without the state hash a resolution records for "
         f"{finding_id}, and {finding_id} is not in the knowledge base at the fingerprint the item was raised at "
-        f"({fp}). kblam put the staged {finding_id} again: a put that is still refused records the state "
-        f"hashes on its rejected item, which can then be resolved")
+        f"({fp}). kblam put {staged or f'the staged {finding_id}'} again: a put that is still refused records "
+        f"the state hashes on its rejected item, which can then be resolved")
+
+
+def _staged_finding(cfg: Config, finding_id: str) -> str | None:
+    """The staged copy of `finding_id` in `.kblam/staging`, spelled for a printed command (repository-
+    relative, shell-quoted), or None when none is staged. A rejected item's new finding is never
+    installed, so a refused put can only be run again on a staged file."""
+    if not cfg.staging_dir.is_dir():
+        return None
+    for path in sorted(cfg.staging_dir.rglob("F-*.md")):
+        match = FILENAME_RE.match(path.name)
+        if match and match.group(1) == finding_id:
+            from kblam.review_stage import _shell_word  # avoid an import cycle: review_stage imports store
+            from kblam.store import display_path  # avoid an import cycle: store imports review
+            return _shell_word(display_path(cfg, path))
+    return None
 
 
 def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
@@ -538,8 +554,16 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
                 try:
                     for finding_id, fp, state in sides:
                         if state is None:  # recorded before M6.10: the tree must still hold that version
-                            _state_in_tree(item, findings, fps, finding_id, fp)
+                            _state_in_tree(cfg, item, findings, fps, finding_id, fp)
                 except ReviewError:
+                    staged = _staged_finding(cfg, item.new_id)
+                    if staged is not None:
+                        raise ReviewError(
+                            f"{item_id} is a rejected item recorded by an older kblam, without the state hashes "
+                            f"a resolution needs; the put was refused, so there is nothing to reaffirm. Run "
+                            f"kblam put {staged} again: a put that is still refused records the state hashes. "
+                            f"Then, if the two findings state different facts, run kblam resolve {item_id} "
+                            f"--distinct REASON") from None
                     raise ReviewError(
                         f"{item_id} is a rejected item recorded by an older kblam, without the state hashes a "
                         f"resolution needs, and its finding is no longer staged at that version, so neither "
@@ -559,7 +583,7 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
             raise ReviewError(f"--distinct needs a reason: say why {item.new_id} states a fact directly rather "
                               f"than correcting an earlier claim" if revision else
                               "--distinct needs a reason: say why the two findings state different facts")
-        states = [(finding_id, state or _state_in_tree(item, findings, fps, finding_id, fp))
+        states = [(finding_id, state or _state_in_tree(cfg, item, findings, fps, finding_id, fp))
                   for finding_id, fp, state in sides]
         kind = resolutions.NOT_REVISION if revision else resolutions.DISTINCT
         resolutions.append(cfg, resolutions.resolution(kind, states, reason))

@@ -28,7 +28,7 @@ KINDS = (DISTINCT, NOT_REVISION)
 KEYS = ("date", "kind", "reason", "sides")
 STATE_HASH_RE = re.compile(r"[0-9a-f]{12}")   # jev_prompts.state_hash
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
-REAFFIRMED_RE = re.compile(r"reaffirmed: (.*) \(first resolved as distinct on (\d{4}-\d{2}-\d{2}) UTC\)")
+REAFFIRMED_RE = re.compile(r"reaffirmed: (.*) \(first recorded on (\d{4}-\d{2}-\d{2}) UTC\)")
 
 
 class ResolutionError(ConfigError):
@@ -78,11 +78,11 @@ def earlier_distinct(resolutions: list[Resolution], id_a: str, id_b: str) -> Res
 
 def reaffirmed_reason(earlier: Resolution) -> str:
     """The reason a `kblam resolve --reaffirm` line records: the pair's first reason and the date it was
-    first resolved as distinct. An earlier line this function composed is unwrapped rather than quoted, so
-    a pair reaffirmed again and again always reads `reaffirmed: <first reason> (first resolved … UTC)`."""
+    first recorded. An earlier line this function composed is unwrapped rather than quoted, so a pair
+    reaffirmed again and again always reads `reaffirmed: <first reason> (first recorded on … UTC)`."""
     match = REAFFIRMED_RE.fullmatch(earlier.reason)
     original, day = (match.group(1), match.group(2)) if match else (earlier.reason, earlier.date)
-    return f"reaffirmed: {original} (first resolved as distinct on {day} UTC)"
+    return f"reaffirmed: {original} (first recorded on {day} UTC)"
 
 
 def _damaged(where: str, problem: str) -> ResolutionError:

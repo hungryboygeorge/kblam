@@ -1091,7 +1091,7 @@ def test_a_refused_put_leaves_the_open_review_item_of_a_finding_still_in_the_tre
     assert run(jkb, "put", str(edit_finding(jkb.cfg, "F-0002"))) == 4  # unchanged, so the check refuses it
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith(f"review {item_id} same_fact F-0002 vs F-0001 (p 0.93, confidence 0.91): ")
-    assert out[0].endswith(" (raised by an earlier check; the refused put leaves it open)")
+    assert out[0].endswith("; it was raised by an earlier check or audit, and the refused put leaves it open")
     assert not any(line.startswith("rejected R-") for line in out)  # no rejected item was recorded
     assert [(i.id, i.kind, i.status, i.close_reason) for i in load_items(jkb.cfg)] == [
         (item_id, "review", "open", None)]  # one line, still open, never closed as superseded
@@ -1100,6 +1100,27 @@ def test_a_refused_put_leaves_the_open_review_item_of_a_finding_still_in_the_tre
     # D49: the command the printed line names works from where the agent stands
     assert run(jkb, "resolve", item_id, "--distinct", "the two findings state different facts") == 0
     assert open_ids(jkb) == [] and run(jkb, "validate") == 0
+
+
+def test_a_second_refused_put_names_the_open_rejected_item(jkb, capsys):
+    """A refused put over an open rejected item records nothing; the line names the item it leaves open, so
+    the agent still has an R-… to send to the adjudicator."""
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
+    staged = stage(jkb, "F-0002", "drift", N)
+    assert run(jkb, "put", str(staged)) == 4
+    item, = load_items(jkb.cfg)
+    capsys.readouterr()
+
+    assert run(jkb, "put", str(staged)) == 4  # the same verdict again: the open item is left as it stands
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == (item.describe() + "; it was recorded by an earlier refused put and is still open")
+    assert item.id in out[0]  # the R-… the earlier refused put recorded
+    assert [(i.id, i.kind, i.status) for i in load_items(jkb.cfg)] == [(item.id, "rejected", "open")]
+    assert run(jkb, "items") == 0 and item.id in capsys.readouterr().out
+    # D49: the step the printed line names works from where the agent stands
+    assert run(jkb, "resolve", item.id, "--distinct", "the two findings state different facts") == 0
+    assert run(jkb, "put", str(staged)) == 0
 
 
 def test_an_empty_record_keeps_duplicate_closed_lines(kb):
@@ -1191,7 +1212,7 @@ def test_a_reaffirmed_pair_closes_and_a_later_re_raise_shows_the_reaffirmed_reas
     assert run(jkb, "validate") == 0
     record = json.loads((jkb.root / RESOLUTIONS_NAME).read_text(encoding="utf-8").splitlines()[-1])
     composed = record["reason"]
-    assert composed == f"reaffirmed: {RESOLVED_REASON} (first resolved as distinct on {today} UTC)"
+    assert composed == f"reaffirmed: {RESOLVED_REASON} (first recorded on {today} UTC)"
     assert open_ids(jkb) == []
 
     later = "Motor output settles at a steady value after ninety seconds of warm-up."
