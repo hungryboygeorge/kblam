@@ -533,7 +533,10 @@ decisions:
 
 - `date` is a date, `by` a name, `status` in the kind's vocabulary, `reason` a non-empty string and
   `bind` a subject digest. An evidence entry is a file reference plus a non-empty `locator` and a
-  `provenance` from `[review] provenance`.
+  `provenance` from `[review] provenance` other than `computed`, which is a basis entry's only
+  (§5.2.3): evidence takes the provenance of the cited file itself (`observed` for a script's
+  output that was read). K13 reports a value outside the list, and `computed`, as an error at
+  every status.
 - The record's `status` equals the last decision's `status`, or `open` when there is none.
 - When the status is not `open`, the last decision's `bind` equals the record's current subject
   digest. A decided record cannot be edited (§5.2.5), so a mismatch is a hand edit, and a K13
@@ -600,7 +603,7 @@ basis:
     snapshot: null
     locator: "row 102: printed byte values"
     role: internal-inconsistency # counterevidence | internal-inconsistency | missing-support | model-mismatch
-    provenance: observed         # a [review] provenance value
+    provenance: observed         # how the file's content is known: a [review] provenance value
 usable: "The printed byte values may be cited as a report, not as verified wire bytes."
 limits: "Do not infer the actual capture bytes or the host's routing from this row."
 linked_findings: [F-0012]
@@ -619,8 +622,42 @@ decisions: []
 | `classification` | `contradicted`, `unsupported` or `wrong_model` | required |
 | `basis` | non-empty list of basis entries | required |
 | a basis entry | file reference plus `locator` (non-empty string), `role`, `provenance` | every key required |
+| a `computed` basis entry | also `script`, a mapping of exactly `path` and `sha256`, and `inputs`, a non-empty list of such mappings | required; `sha256` may be null in staging, and `put` writes it. Any other entry with `script` or `inputs` is an error |
 | `usable`, `limits` | non-empty strings | required |
 | `linked_findings` | list of finding IDs | required; may be `[]` |
+
+**Basis provenance** says how the cited file's content is known. Its values are those of
+`[review] provenance` (§9), a list separate from a finding's `label` (§4) even though four words
+are shared; K13 reports a value outside the list as an error at every status. The defaults:
+- `observed`: the file records a measurement or sighting directly;
+- `decoded`: the file's content is read out of code, firmware or a data format;
+- `computed`: the file is the printed output of a deterministic script run on hashed inputs, and
+  the entry records the script and the inputs;
+- `inferred`: the file's content is concluded from other facts, not seen directly;
+- `unknown`: how the file's content is known is not established.
+
+A script's printed output on measured inputs is `computed`, whatever label a finding built on it
+would carry. The entry's own `path` and `sha256` are the output file, which the `locator` quotes:
+
+```yaml
+  - path: evidence/run-12/derived/noise-output.txt   # the script's printed output
+    sha256: "<64 hex>"
+    repo: null
+    commit: null
+    blob: null
+    snapshot: null
+    locator: "line 8: sd of the difference 4.21 counts over 512 rows"
+    role: counterevidence
+    provenance: computed
+    script:                      # the script that printed the file
+      path: evidence/run-12/noise.py
+      sha256: "<64 hex>"
+    inputs:                      # each file the script read; at least one
+      - path: evidence/run-12/raw/capture-01.bin
+        sha256: "<64 hex>"
+      - path: evidence/run-12/raw/capture-02.bin
+        sha256: "<64 hex>"
+```
 
 - **Source identity** is the source reference (path, `sha256` and pin) plus the assertion's
   `sha256` and `occurrence`. `lines` help a reader find the assertion and bound it; they are not
@@ -655,11 +692,19 @@ decisions: []
   source's pin, and its `sha256` must equal `source.sha256`, so checking out another commit does
   not make it stale. Any other entry resolves on its own. An open challenge already needs at least
   one complete basis entry.
+- **Computed basis.** A `computed` entry's output file resolves as any other entry does. Its
+  script and each input resolve on their own, and each must be a file inside the repository and
+  outside `findings/`, the review root, `.kblam/` and every `history_dirs` folder (an error at
+  every status). Each must also be current: its working file matches its `sha256`, with §5.2.2's
+  line-ending rule, since a computed basis needs the script and its inputs exactly as they were
+  run. One that is not current is graded as a stale or unavailable reference: a warning while
+  open, an error once confirmed, nothing once rejected or retired.
 - **Confirmation** also needs:
   - a pinned, available source, and every basis entry available;
   - at least one basis entry whose provenance is in `[review] primary_provenance` and whose
     resolved path is outside `findings/`, the review root and every `history_dirs` folder (a second
-    KB paraphrase is not primary support);
+    KB paraphrase is not primary support); a `computed` entry counts only when its script and every
+    input pass the checks above;
   - for `contradicted`, an entry with role `counterevidence` or `internal-inconsistency`; for
     `wrong_model`, one with role `model-mismatch`.
 
@@ -710,8 +755,8 @@ decisions: []
   decision needs an independent `by` and a reason. `confirmed` and `not_reproduced` also need at
   least one evidence entry whose provenance is in `primary_provenance` and whose resolved path is
   outside `findings/`, the review root and every `history_dirs` folder (a challenge, or a
-  paraphrase of one, is not primary evidence). An `inconclusive` reason says why no further work
-  would change a decision; it does not count as confirmation.
+  paraphrase of one, is not primary evidence; `computed` evidence never is). An `inconclusive`
+  reason says why no further work would change a decision; it does not count as confirmation.
 - A closed task is **current** while its binding matches the finding and every evidence entry of
   its effective decision is available. Evidence that the finding cites but the decision does not
   list is outside that check.
@@ -803,7 +848,10 @@ output, in the same order.
   that names no source challenge.
 - For a source challenge: the source's state is evaluated before any assertion span. With an
   available source, the assertion's sha256, occurrence and uniqueness within `lines` are checked
-  against its bytes. Then the basis, and the confirmation requirements when it is confirmed.
+  against its bytes. Then the basis (with a computed entry's script and inputs), and the
+  confirmation requirements when it is confirmed.
+- Provenance: every basis and decision-evidence `provenance` is in `[review] provenance`, and no
+  decision evidence is `computed` (§5.2.2, §5.2.3).
 - For a checked use: `citation` describes one parsed excerpt; the bindings (`challenge_bind`, the
   finding binding, the excerpt at `ordinal`) still hold. A broken binding is reported, but K14 does
   the blocking.
@@ -860,8 +908,8 @@ rule matches it, whether or not a use covers it.
 
 | Check | `open` | effective | `rejected`, `withdrawn` | `stale` |
 |---|---|---|---|---|
-| Structure: YAML, schema, unknown keys, types, path syntax or escape, hash or pin syntax, duplicate or missing registered ID, decisions, status or bind mismatch, transition, independence, an assertion that does not match its available source | error | error | error | error |
-| A source, basis or decision-evidence reference stale or unavailable | warning | error | — | — |
+| Structure: YAML, schema, unknown keys, types, path syntax or escape, hash or pin syntax, duplicate or missing registered ID, decisions, status or bind mismatch, transition, independence, an assertion that does not match its available source, a provenance outside `[review] provenance` or `computed` decision evidence, a computed basis entry's script or input that does not resolve to a file or lies under a protected root | error | error | error | error |
+| A source, basis (with a computed entry's script and inputs) or decision-evidence reference stale or unavailable | warning | error | — | — |
 | claim task binding mismatch | error | error | — | — |
 | checked use binding broken (challenge, finding or excerpt no longer as bound) | warning | warning | — | — |
 | Dangling link | error | error | warning | warning |
@@ -949,7 +997,8 @@ copy time. `.kblam/review-receipts/` is kblam's state and is guarded like the re
   ("the source changed since kblam challenge new; run it again").
 - In a staged basis entry, `sha256` and the pin may be null: `put` hashes the working file and pins
   it by the §5.2.2 rule. A given value is verified, never replaced. A basis entry on the source
-  itself gets `source.sha256` and no pin.
+  itself gets `source.sha256` and no pin. A computed entry's `script` and `inputs` hashes are
+  filled from their working files and verified the same way; they get no pin.
 - A first put of a claim task whose finding changed since `task new` is refused ("F-0014 changed
   since kblam task new bound claim-task-0003 to it; reread it and run kblam task new again"): its
   question was written about the older revision.
@@ -977,7 +1026,9 @@ copy time. `.kblam/review-receipts/` is kblam's state and is guarded like the re
   show it again: kblam challenge show source-challenge-0001".
 - **`--evidence PROVENANCE:PATH:LOCATOR`** is split at its first two colons: a provenance value
   contains none, and a valid path contains none (§5.2.2). The locator may contain colons. kblam
-  hashes the file and pins it by the §5.2.2 rule; a directory is refused.
+  hashes the file and pins it by the §5.2.2 rule; a directory is refused. The provenance must be in
+  `[review] provenance`, and `computed` is refused ("--evidence provenance 'computed' is only for a
+  source challenge's basis, which records the script and its inputs").
 - A decision's `date` is today's. Its `bind` is the subject digest after the command's other
   changes (for `rebind`, after the new bindings).
 - Diagnostics name every identity kblam parsed (record, source version, finding, excerpt ordinal)
@@ -2752,8 +2803,8 @@ recheck_person_approval = false
 
 [review]                          # §5.2
 root = "research-review"          # fixed once kblam records it (§5.2.6)
-provenance = ["observed", "decoded", "inferred", "unknown"]   # basis[].provenance vocabulary
-primary_provenance = ["observed", "decoded"]   # what may count as primary support for a closing decision
+provenance = ["observed", "decoded", "computed", "inferred", "unknown"]   # basis and decision-evidence provenance, not [kb] labels
+primary_provenance = ["observed", "decoded", "computed"]   # what may count as primary support for a closing decision
 
 [jev]
 endpoint = "https://openrouter.ai/api/v1/systemone"
@@ -2811,8 +2862,12 @@ rule's YAML (as built, M6.6).
 `[review]` (§5.2) is optional; absent keys take the defaults shown, and unknown keys are a config
 error. `root` follows `[kb] root`'s character rules and must not be, contain or lie under the KB
 root, `.kblam/`, an `evidence_roots` or `history_dirs` folder, or a nested Git repository.
-`provenance` is non-empty and `primary_provenance` a subset of it. `root` is chosen at init and
-then fixed: the format-2 `tree.hash` stores it, and a `kblam.toml` that names another root is a
+`provenance` is non-empty and `primary_provenance` a subset of it. `provenance` is the vocabulary of
+basis and decision-evidence provenance (§5.2.3), which says how a cited file's content is known; it
+is not the finding labels of `[kb] labels`, and K13 checks every record's values against it.
+`computed` is a basis provenance only: it is never decision evidence, so it can be primary support
+for a challenge's confirmation but never a claim task's primary evidence. `root` is chosen at init
+and then fixed: the format-2 `tree.hash` stores it, and a `kblam.toml` that names another root is a
 K13 error that refuses every mutating command ("the review root changed from X to Y in kblam.toml;
 schema 1 fixes it at init"; mutating as §5.2.6 defines it, so `rm`, `renumber` and `upgrade` do
 not refuse it). Only while neither root holds a record and the registry is empty may

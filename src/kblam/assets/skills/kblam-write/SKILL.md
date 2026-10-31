@@ -126,6 +126,18 @@ remains `usable` and its `limits`, then put it. Before the first put the asserti
 inside the captured lines, never widened; after it the assertion never changes, and a source that
 changed needs a new challenge, with the old one retired.
 
+A basis entry's `provenance` says how the cited file's content is known. It is a separate list from
+a finding's `label`, even though four words are shared: `observed` (the file records a measurement
+or sighting directly), `decoded` (read out of code, firmware or a data format), `computed` (the
+printed output of a deterministic script run on hashed inputs), `inferred` and `unknown`. A package
+script's printed statistic on hashed captures is `computed`, whatever label a finding built on it
+would carry. Its entry's `path` is the output file the `locator` quotes, and it also names `script`
+(`path` and `sha256`) and `inputs` (a list of `path` and `sha256`, at least one): write the paths,
+leave each `sha256` null, and `put` fills it from the working file. The script and inputs must lie
+outside the knowledge base, the review root, `.kblam/` and the history folders, and keep the bytes
+they were run with. Decision `--evidence` never takes `computed`: give it the cited file's own
+provenance (`observed` for an output you read).
+
 When the text you challenge is in an earlier or upstream commit but the working file has since been
 rewritten or deleted, add `--rev COMMIT` (a hash, branch, tag or `HEAD~N`): lines A-B are then read
 from the file as committed at COMMIT, and the record is pinned to that commit's blob. A finding that
@@ -153,13 +165,14 @@ pinned to the commit. "only an open challenge can be pinned".
 
 **What a confirmation needs.** The source must be available and pinned, every `basis` entry must be
 available, and at least one must be primary support: a provenance in `[review] primary_provenance`
-whose path is outside the knowledge base, the review root and the history folders. A paraphrase in
-the knowledge base is not primary support, and `--evidence` on `decide` does not stand in for one:
+whose path is outside the knowledge base, the review root and the history folders, and for a
+`computed` entry a script and inputs that still hold the bytes it recorded. A paraphrase in the
+knowledge base is not primary support, and `--evidence` on `decide` does not stand in for one:
 confirming without it is refused with "with no primary support; a confirmation needs a basis entry
-whose provenance is one of observed, decoded". A `contradicted` challenge also needs a basis entry
-with role `counterevidence` or `internal-inconsistency`, and a `wrong_model` one a `model-mismatch`
-entry ("no basis entry has role counterevidence or internal-inconsistency", "no basis entry has role
-model-mismatch"). The challenge is still open while that is fixed:
+whose provenance is one of observed, decoded, computed". A `contradicted` challenge also needs a
+basis entry with role `counterevidence` or `internal-inconsistency`, and a `wrong_model` one a
+`model-mismatch` entry ("no basis entry has role counterevidence or internal-inconsistency", "no
+basis entry has role model-mismatch"). The challenge is still open while that is fixed:
 `kblam challenge edit source-challenge-0001`, amend the basis, put it, `show` it again and decide. A
 challenge is confirmed or rejected by someone other than its creator; a confirmed challenge is never
 reopened, only retired (`--status stale`), and that retirement needs someone other than its creator
