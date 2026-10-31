@@ -1416,8 +1416,8 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   `kblam resolve <item> --reaffirm`, given instead of `--distinct`, closes an open review item on a
   pair whose two findings were resolved `distinct` before, at any state hashes: it records a
   `distinct` resolution at their current state hashes whose reason quotes the earlier one and the
-  date it was first recorded, `reaffirmed: the warm-up figures are measured on different runs
-  (first resolved as distinct on 2026-10-29 UTC)`, and closes items as `--distinct` does. The
+  date that reason was first recorded, `reaffirmed: the warm-up figures are measured on different
+  runs (first recorded on 2026-10-29 UTC)`, and closes items as `--distinct` does. The
   earlier resolution is the pair's last `distinct` line in the file; when that line is itself a
   reaffirmation, its first reason and date are carried over, so the reason never nests. The line
   format is fixed, so the earlier item's ID is not recorded. `--reaffirm` is refused for a
@@ -1449,8 +1449,10 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   appends a new open line. A review item raised over an open rejected item with the same ID closes
   the rejected one with the reason "superseded by a later item at <first 12 hex digits of the new
   fingerprint>, never adjudicated"; a refused put leaves an open review item with the same ID as it
-  stands, and prints that item's line with its ID and "(raised by an earlier check; the refused put
-  leaves it open)". kblam rewrites the file whole, under the lock (§7).
+  stands, and prints that item's line with its ID followed by "; it was raised by an earlier check
+  or audit, and the refused put leaves it open". A put refused again over an open rejected item
+  with the same ID leaves it open and prints its line followed by "; it was recorded by an earlier
+  refused put and is still open". kblam rewrites the file whole, under the lock (§7).
 - On Jev, there was no separate review band below the reject verdicts: at each verdict the best
   calibration point with precision ≥ 0.5 was the reject point itself (§10.6). On Liquid, the
   reject verdicts also chose their reject points at both floors; `restates_and_extends` reaches
