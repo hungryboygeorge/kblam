@@ -53,8 +53,8 @@ recheck_person_approval = false
 # first record.
 # [review]
 # root = "research-review"                                      # the records' folder; fixed once recorded
-# provenance = ["observed", "decoded", "inferred", "unknown"]   # basis and decision-evidence provenance
-# primary_provenance = ["observed", "decoded"]                  # what may count as primary support
+# provenance = ["observed", "decoded", "computed", "inferred", "unknown"]   # basis and decision-evidence provenance
+# primary_provenance = ["observed", "decoded", "computed"]                  # what may count as primary support
 
 # The [jev] section and its thresholds belong to the model, not the project: keep them as written.
 [jev]

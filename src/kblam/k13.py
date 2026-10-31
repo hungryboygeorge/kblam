@@ -527,7 +527,8 @@ def _assertion_issues(rec: Record, assertion, located: tuple[int, tuple[int, int
 
 def _basis_issues(view, reader, rec: Record, status: str, source: dict | None) -> list[Issue]:
     """Every basis entry, resolved on its own or (on the source's canonical key, without a pin of its
-    own) at the source's pin (SPEC §5.2.3 Basis)."""
+    own) at the source's pin (SPEC §5.2.3 Basis). A computed entry's script and inputs are resolved on
+    their own and must be current (SPEC §5.2.3 Basis)."""
     entries = rec.data.get("basis")
     if not isinstance(entries, list):
         return []                                   # schema_issues reports a basis that is not a list
@@ -538,10 +539,76 @@ def _basis_issues(view, reader, rec: Record, status: str, source: dict | None) -
     for i, entry in enumerate(entries):
         if not isinstance(entry, dict):
             continue                                 # schema_issues reports an entry that is not a mapping
+        issues += _provenance_issues(view, rec, "basis", f"basis[{i}]", entry)
         ref = records.file_ref(entry)
         resolved = reader.resolve(ref, pinned_source=pinned_source)
         issues += _reference_issues(rec, "basis", f"basis[{i}]", ref, resolved, status, reader=reader)
+        if entry.get("provenance") == "computed":
+            issues += _computed_issues(view, reader, rec, i, entry, status)
     return issues
+
+
+def _provenance_issues(view, rec: Record, key: str, label: str, entry: dict) -> list[Issue]:
+    """A basis or decision-evidence entry's provenance vocabulary (cfg.provenance): the schema checks
+    that the value is a name, not that the project's [review] provenance lists it. A value that is no
+    string is schema_issues' business."""
+    provenance = entry.get("provenance")
+    if not isinstance(provenance, str):
+        return []
+    if provenance in view.cfg.provenance:
+        return []
+    return [_error(rec, key, f"{label}.provenance: {provenance!r} is not one of "
+                             f"{', '.join(view.cfg.provenance)}; write one of those values")]
+
+
+def _computed_issues(view, reader, rec: Record, index: int, entry: dict, status: str) -> list[Issue]:
+    """A computed basis entry's script and each of its inputs: a file that resolves, lies outside every
+    protected root and holds the bytes the entry recorded (SPEC §5.2.3 Basis). A malformed group is
+    schema_issues' business, and a null sha256 can only be a staged record's."""
+    issues = []
+    script = entry.get("script")
+    if isinstance(script, dict):
+        issues += _computed_ref_issues(view, reader, rec, f"basis[{index}].script", script, status)
+    inputs = entry.get("inputs")
+    if isinstance(inputs, list):
+        for j, nested in enumerate(inputs):
+            if isinstance(nested, dict):
+                issues += _computed_ref_issues(view, reader, rec,
+                                               f"basis[{index}].inputs[{j}]", nested, status)
+    return issues
+
+
+def _computed_ref_issues(view, reader, rec: Record, label: str, nested: dict,
+                         status: str) -> list[Issue]:
+    """One script or input of a computed basis entry. Anything but current is the availability row
+    (_availability_level): a warning while open, an error when effective, nothing once closed or
+    retired."""
+    path, sha256 = nested.get("path"), nested.get("sha256")
+    if not isinstance(path, str) or not isinstance(sha256, str):
+        return []                       # schema_issues reports the shape (a null hash is a staged record's)
+    resolved = reader.resolve(FileRef(path, sha256, None, None, None, None))
+    if resolved.error is not None:
+        if paths.syntax_problem(path) is not None:
+            return []                   # records.schema_issues reports a path's syntax itself
+        return [_error(rec, "basis", f"{label}: {resolved.error}")]
+    target = paths.resolve(view.cfg, path)
+    root = paths.protected(view.cfg, target)
+    if root is not None:
+        return [_error(rec, "basis",
+                       f"{label}: {path} lies under {root}/, which a computed basis cannot cite; the "
+                       f"script and its inputs must be files outside the knowledge base, the review "
+                       f"root, {STATE_DIR}/ and the history folders")]
+    if resolved.state is State.CURRENT:
+        return []
+    level = _availability_level(rec.kind, status)
+    if level is None:
+        return []
+    rid = rec.id or "this record"
+    detail = f" ({resolved.message})" if resolved.message else ""
+    message = (f"{label}: {path} no longer holds the bytes {rid} recorded{detail}; a computed basis "
+               f"needs the script and its inputs exactly as they were run, so restore {path} to those "
+               f"bytes, or {_retire_step(rec)}")
+    return [Issue(rec.path, rec.key_line("basis"), "K13", message, level, rec.id or "")]
 
 
 def _confirmation_issues(view, reader, rec: Record, info: ChallengeInfo,
@@ -573,7 +640,7 @@ def _confirmation_issues(view, reader, rec: Record, info: ChallengeInfo,
                              f"pinned source, and only an open challenge is pinned (a confirmed "
                              f"challenge's source is fixed from the decision that closes it). {recovery}"))
     basis = [entry for entry in rec.data.get("basis", []) if isinstance(entry, dict)]
-    if not any(_is_primary(view, entry) for entry in basis):
+    if not any(_is_primary(view, reader, entry) for entry in basis):
         issues.append(_error(rec, "basis",
                              f"{rid} is {rec.status} with no primary support; a confirmation needs a basis "
                              f"entry whose provenance is one of {', '.join(cfg.primary_provenance)} and "
@@ -591,9 +658,11 @@ def _confirmation_issues(view, reader, rec: Record, info: ChallengeInfo,
     return issues
 
 
-def _is_primary(view, entry: dict) -> bool:
+def _is_primary(view, reader, entry: dict) -> bool:
     """A basis entry that is primary support (SPEC §5.2.3 Confirmation): its provenance is in
-    `[review] primary_provenance` and its resolved path is outside every protected root."""
+    `[review] primary_provenance` and its resolved path is outside every protected root. A computed
+    entry is primary only when its script and every input are current files outside every protected
+    root too: the bytes it was computed from are what make it support."""
     if entry.get("provenance") not in view.cfg.primary_provenance:
         return False
     path = entry.get("path")
@@ -603,7 +672,35 @@ def _is_primary(view, entry: dict) -> bool:
         target = paths.resolve(view.cfg, path)
     except paths.PathRefused:
         return False
-    return paths.protected(view.cfg, target) is None
+    if paths.protected(view.cfg, target) is not None:
+        return False
+    if entry.get("provenance") == "computed":
+        return _computed_current(view, reader, entry)
+    return True
+
+
+def _computed_current(view, reader, entry: dict) -> bool:
+    """A computed entry's script and inputs: `{path, sha256}` mappings, each resolving to current bytes
+    and to a target outside every protected root."""
+    script, inputs = entry.get("script"), entry.get("inputs")
+    if not isinstance(script, dict) or not isinstance(inputs, list) or not inputs:
+        return False
+    for nested in [script, *inputs]:
+        if not isinstance(nested, dict) or set(nested) != set(records.TWO_KEY_KEYS):
+            return False
+        path, sha256 = nested.get("path"), nested.get("sha256")
+        if not isinstance(path, str) or not isinstance(sha256, str):
+            return False
+        resolved = reader.resolve(FileRef(path, sha256, None, None, None, None))
+        if resolved.error is not None or resolved.state is not State.CURRENT:
+            return False
+        try:
+            target = paths.resolve(view.cfg, path)
+        except paths.PathRefused:
+            return False
+        if paths.protected(view.cfg, target) is not None:
+            return False
+    return True
 
 
 # --- claim tasks and checked uses ----------------------------------------------------------------
@@ -650,9 +747,17 @@ def _decision_evidence_issues(view, reader, rec: Record, status: str, *,
         for j, entry in enumerate(decision["evidence"]):
             if not isinstance(entry, dict):
                 continue
+            label = f"decisions[{i}].evidence[{j}]"
+            issues += _provenance_issues(view, rec, "decisions", label, entry)
+            if entry.get("provenance") == "computed":
+                issues.append(_error(rec, "decisions",
+                                     f"{label}.provenance: computed is only for a basis entry, which "
+                                     f"records the script and its inputs; give this evidence the "
+                                     f"provenance of the cited file itself (observed for an output you "
+                                     f"read)"))
             ref = records.file_ref(entry)
             resolved = reader.resolve(ref)
-            issues += _reference_issues(rec, "decisions", f"decisions[{i}].evidence[{j}]", ref, resolved,
+            issues += _reference_issues(rec, "decisions", label, ref, resolved,
                                         status, availability=effective, reader=reader)
     return issues
 

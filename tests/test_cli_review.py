@@ -516,7 +516,7 @@ def test_review_decide_refused_by_the_records_own_error_lists_it(kb, source_repo
     text = capsys.readouterr().out
     assert text.splitlines() == [
         f"K13 {CHALLENGES}/source-challenge-0001.yaml:24: source-challenge-0001 is confirmed with no primary support; a confirmation "
-        f"needs a basis entry whose provenance is one of observed, decoded and whose resolved path is "
+        f"needs a basis entry whose provenance is one of observed, decoded, computed and whose resolved path is "
         f"outside findings/, {REVIEW}/ and the history folders",
         f"kblam review decide: refused source-challenge-0001 (1 error(s)); {REVIEW}/ is unchanged. Fix what is listed "
         f"above and run it again.",

@@ -20,7 +20,7 @@ from kblam.cli import main
 from kblam.decisions import subject_digest
 from kblam.finding import fingerprint, yaml_rt
 from kblam.gitdir import committed_record
-from kblam.k13 import _use_blocking_issues, challenge_info, k13, use_binding_problems, use_current
+from kblam.k13 import _is_primary, _use_blocking_issues, challenge_info, k13, use_binding_problems, use_current
 from kblam.review_index import generate_review_index
 from kblam.sources import SourceReader
 from kblam.treehash import format_line
@@ -2368,3 +2368,238 @@ def test_every_issue_names_its_owner_and_level(kb_ready, source_repo):
 def test_the_output_is_deterministic(kb_ready, source_repo):
     put(kb_ready, "source-challenge", sc(source=source(sha="a" * 64), basis=[basis(sha="a" * 64)]))
     assert k13_issues(kb_ready) == k13_issues(kb_ready)
+
+
+# --- F19: a computed basis entry ----------------------------------------------------------------
+#
+# A computed basis entry keeps its own `path`/`sha256` as the output file the locator quotes, and adds
+# the script that produced it and every input the script read, each a {path, sha256} reference whose
+# bytes must be current and outside the protected roots (SPEC §5.2.3 Basis).
+
+OUTPUT_TEXT = "sd of z 1.0017 ADU\n"
+SCRIPT_TEXT = "print('inflate')\n"
+INPUT_TEXT = "raw0009 bytes\n"
+OUTPUT = "evidence/2026-09-22-ratio/derived/output.txt"
+SCRIPT = "resources/tools/inflate.py"
+INPUT = "live-scans/run/raw0009.tif"
+
+
+def two_key(path: str, text: str) -> dict:
+    """A computed entry's {path, sha256} reference to a fixture file whose bytes are `text`."""
+    return {"path": path, "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+
+
+def computed_basis(**fields) -> dict:
+    """A computed basis entry on the fixture's output file, script and one input."""
+    entry = {**ref(OUTPUT, hashlib.sha256(OUTPUT_TEXT.encode("utf-8")).hexdigest()),
+             "locator": "line 1: sd of z", "role": "counterevidence", "provenance": "computed",
+             "script": two_key(SCRIPT, SCRIPT_TEXT), "inputs": [two_key(INPUT, INPUT_TEXT)]}
+    entry.update(fields)
+    return entry
+
+
+def computed_files(kb) -> None:
+    kb.write(OUTPUT, OUTPUT_TEXT)
+    kb.write(SCRIPT, SCRIPT_TEXT)
+    kb.write(INPUT, INPUT_TEXT)
+
+
+def computed_state_message(label: str, path: str, detail: str) -> str:
+    """What a computed entry's script or input says when its bytes are not current."""
+    return (f"{label}: {path} no longer holds the bytes source-challenge-0001 recorded ({detail}); a "
+            f"computed basis needs the script and its inputs exactly as they were run, so restore "
+            f"{path} to those bytes, or retire the record and file a new one (kblam review decide "
+            f"source-challenge-0001 --status stale --by NAME --reason TEXT --expect D)")
+
+
+def test_a_current_script_and_inputs_make_a_computed_entry_primary(kb_ready, source_repo):
+    """A confirmation backed only by a computed entry whose script and inputs are current validates."""
+    computed_files(kb_ready)
+    put(kb_ready, "source-challenge",
+        sc("confirmed", repo=source_repo, basis=[computed_basis()]))
+    assert messages_of(kb_ready) == []
+    view, reader = view_and_reader(kb_ready)
+    assert _is_primary(view, reader, record_of(view, "source-challenge-0001").data["basis"][0])
+
+
+@pytest.mark.parametrize("status,level", [("open", "warning"), ("confirmed", "error")])
+def test_a_computed_entry_reports_a_stale_script_and_input(kb_ready, source_repo, status, level):
+    computed_files(kb_ready)
+    put(kb_ready, "source-challenge", sc(status, repo=source_repo, basis=[computed_basis()]))
+    kb_ready.write(SCRIPT, SCRIPT_TEXT + "changed\n")
+    kb_ready.write(INPUT, INPUT_TEXT + "changed\n")
+    expected = [(level, computed_state_message("basis[0].script", SCRIPT, "the working file has other bytes")),
+                (level, computed_state_message("basis[0].inputs[0]", INPUT, "the working file has other bytes"))]
+    assert sorted(m for m in messages_of(kb_ready) if m[1].startswith("basis[0]")) == sorted(expected)
+
+
+@pytest.mark.parametrize("status,level", [("open", "warning"), ("confirmed", "error")])
+def test_a_computed_entry_reports_a_missing_script_and_input(kb_ready, source_repo, status, level):
+    computed_files(kb_ready)
+    put(kb_ready, "source-challenge", sc(status, repo=source_repo, basis=[computed_basis()]))
+    (kb_ready.root / SCRIPT).unlink()
+    (kb_ready.root / INPUT).unlink()
+    expected = [(level, computed_state_message("basis[0].script", SCRIPT, "the working file is missing")),
+                (level, computed_state_message("basis[0].inputs[0]", INPUT, "the working file is missing"))]
+    assert sorted(m for m in messages_of(kb_ready) if m[1].startswith("basis[0]")) == sorted(expected)
+
+
+@pytest.mark.parametrize("status", ["confirmed", "rejected", "stale"])
+def test_a_computed_entry_reports_nothing_once_the_record_is_closed(kb_ready, source_repo, status):
+    """The availability row is nothing for rejected and stale, and only the stale script is changed."""
+    computed_files(kb_ready)
+    put(kb_ready, "source-challenge", sc(status, repo=source_repo, basis=[computed_basis()]))
+    kb_ready.write(SCRIPT, SCRIPT_TEXT + "changed\n")
+    if status == "confirmed":
+        assert messages_of(kb_ready) != []
+    else:
+        assert messages_of(kb_ready) == []
+
+
+def test_a_computed_entry_cannot_cite_a_file_under_a_protected_root(kb_ready):
+    finding = "findings/calibration/F-0001-ratio.md"
+    digest = hashlib.sha256((kb_ready.root / finding).read_bytes()).hexdigest()
+    put(kb_ready, "source-challenge",
+        sc("open", basis=[computed_basis(script={"path": finding, "sha256": digest})]))
+    assert ("error", f"basis[0].script: {finding} lies under findings/, which a computed basis cannot "
+                     f"cite; the script and its inputs must be files outside the knowledge base, the "
+                     f"review root, .kblam/ and the history folders") in messages_of(kb_ready)
+
+
+def test_a_computed_entrys_script_must_be_a_file(kb_ready):
+    put(kb_ready, "source-challenge",
+        sc("open", basis=[computed_basis(script=two_key("evidence/2026-09-22-ratio", INPUT_TEXT))]))
+    assert ("error", "basis[0].script: 'evidence/2026-09-22-ratio' is a directory, not a file") in \
+        messages_of(kb_ready)
+
+
+def test_a_provenance_outside_the_review_vocabulary_is_an_error(kb_ready):
+    put(kb_ready, "source-challenge", sc("open", basis=[basis(provenance="whatever")]))
+    assert messages_of(kb_ready) == [
+        ("error", "basis[0].provenance: 'whatever' is not one of observed, decoded, computed, inferred, "
+                  "unknown; write one of those values")]
+
+
+def evidence_on(kb_ready, source_repo, provenance: str) -> dict:
+    """The fixture's confirmed challenge with one decision evidence entry of this provenance."""
+    path = "evidence/2026-09-22-ratio/README.md"
+    digest = hashlib.sha256((kb_ready.root / path).read_bytes()).hexdigest()
+    data = sc("confirmed", repo=source_repo)
+    data["decisions"][0]["evidence"] = [{**ref(path, digest), "locator": "line 1",
+                                        "provenance": provenance}]
+    data["decisions"][0]["bind"] = subject_digest("source-challenge", data)
+    return data
+
+
+def test_a_decision_evidence_provenance_outside_the_vocabulary_is_an_error(kb_ready, source_repo):
+    put(kb_ready, "source-challenge", evidence_on(kb_ready, source_repo, "whatever"))
+    assert messages_of(kb_ready) == [
+        ("error", "decisions[0].evidence[0].provenance: 'whatever' is not one of observed, decoded, "
+                  "computed, inferred, unknown; write one of those values")]
+
+
+def test_computed_is_not_a_decision_evidence_provenance(kb_ready, source_repo):
+    put(kb_ready, "source-challenge", evidence_on(kb_ready, source_repo, "computed"))
+    assert messages_of(kb_ready) == [
+        ("error", "decisions[0].evidence[0].provenance: computed is only for a basis entry, which "
+                  "records the script and its inputs; give this evidence the provenance of the cited "
+                  "file itself (observed for an output you read)")]
+
+
+def stage_computed(kb_ready, capsys, basis) -> Path:
+    """A new challenge staged through the CLI and filled with `basis`; the staged path."""
+    assert run(kb_ready, "challenge", "new", TRACE, "--lines", "3-3", "--by", "reviewer-a") == 0
+    staged = Path(capsys.readouterr().out.strip())
+    fill(staged, proposition="The printed byte equality follows from the printed byte values",
+         scope=["MX-100 capture transcription"], classification="contradicted", basis=basis,
+         usable="The printed byte values may be cited as a report.",
+         limits="Do not infer the capture bytes from this row.")
+    return staged
+
+
+def test_put_fills_a_computed_entrys_null_script_and_input_hashes(kb_ready, capsys):
+    computed_files(kb_ready)
+    staged = stage_computed(kb_ready, capsys, [computed_basis(script={"path": SCRIPT, "sha256": None},
+                                                             inputs=[{"path": INPUT, "sha256": None}])])
+    assert run(kb_ready, "put", str(staged)) == 0
+    capsys.readouterr()
+    installed = yaml_rt().load(
+        (kb_ready.root / f"{REVIEW}/challenges/source-challenge-0002.yaml").read_bytes().decode("utf-8"))
+    entry = installed["basis"][0]
+    assert entry["script"]["sha256"] == hashlib.sha256(SCRIPT_TEXT.encode("utf-8")).hexdigest()
+    assert entry["inputs"][0]["sha256"] == hashlib.sha256(INPUT_TEXT.encode("utf-8")).hexdigest()
+    assert run(kb_ready, "validate") == 0
+
+
+def test_put_refuses_a_computed_entrys_wrong_script_hash(kb_ready, capsys):
+    """D49: the refusal names the wrong hash, and its "set sha256 to null" step, run on that state,
+    puts the record and fills the working file's hash."""
+    computed_files(kb_ready)
+    staged = stage_computed(kb_ready, capsys,
+                            [computed_basis(script={"path": SCRIPT, "sha256": "a" * 64})])
+    assert run(kb_ready, "put", str(staged)) == 1
+    error = capsys.readouterr().err
+    assert (f"source-challenge-0002: basis[0].script {SCRIPT} does not resolve to the recorded bytes "
+            f"(the working file has other bytes); correct the sha256, restore those bytes, or set "
+            f"sha256 to null and put writes the working file's") in error
+    assert staged.is_file()
+    assert not (kb_ready.root / f"{REVIEW}/challenges/source-challenge-0002.yaml").exists()
+    data = yaml_rt().load(staged.read_bytes().decode("utf-8"))
+    data["basis"][0]["script"]["sha256"] = None
+    staged.write_bytes(records.dump(data))
+    assert run(kb_ready, "put", str(staged)) == 0
+    capsys.readouterr()
+    installed = yaml_rt().load(
+        (kb_ready.root / f"{REVIEW}/challenges/source-challenge-0002.yaml").read_bytes().decode("utf-8"))
+    assert installed["basis"][0]["script"]["sha256"] == \
+        hashlib.sha256(SCRIPT_TEXT.encode("utf-8")).hexdigest()
+    assert run(kb_ready, "validate") == 0
+
+
+def test_the_computed_script_message_names_the_restore_step_that_runs(kb_ready, source_repo, capsys):
+    """D49: "restore <path> to those bytes", followed on the state that printed it, clears the error."""
+    computed_files(kb_ready)
+    put(kb_ready, "source-challenge", sc("confirmed", repo=source_repo, basis=[computed_basis()]))
+    assert run(kb_ready, "review", "index") == 0
+    kb_ready.write(SCRIPT, SCRIPT_TEXT + "changed\n")
+    assert run(kb_ready, "validate") == 1
+    out = capsys.readouterr().out
+    assert computed_state_message("basis[0].script", SCRIPT, "the working file has other bytes") in out
+    kb_ready.write(SCRIPT, SCRIPT_TEXT)
+    capsys.readouterr()
+    assert run(kb_ready, "validate") == 0
+
+
+def test_the_computed_script_message_names_the_retire_command_that_runs(kb_ready, source_repo, capsys):
+    """D49: the retire step the message names runs on the state that printed it and leaves a clean tree."""
+    computed_files(kb_ready)
+    put(kb_ready, "source-challenge", sc("confirmed", repo=source_repo, basis=[computed_basis()]))
+    kb_ready.write(INPUT, INPUT_TEXT + "changed\n")
+    assert run(kb_ready, "validate") == 1
+    out = capsys.readouterr().out
+    assert computed_state_message("basis[0].inputs[0]", INPUT, "the working file has other bytes") in out
+    assert run(kb_ready, *printed_command(out, "kblam review decide", challenge_binding(kb_ready))) == 0
+    capsys.readouterr()
+    assert run(kb_ready, "validate") == 0
+    assert record_of(load_view(kb_ready.cfg), "source-challenge-0001").status == "stale"
+
+
+def test_the_evidence_option_refuses_computed(kb_ready, capsys):
+    assert run(kb_ready, "review", "decide", "source-challenge-0001", "--status", "stale", "--by", DECIDER,
+               "--reason", "retired", "--expect", challenge_binding(kb_ready),
+               "--evidence", f"computed:{TRACE}:row 102") == 1
+    assert ("--evidence provenance 'computed' is only for a source challenge's basis, which records the "
+            "script and its inputs; give the decision's evidence the provenance of the cited file itself "
+            "(observed for an output you read)") in capsys.readouterr().err
+
+
+def test_challenge_show_names_a_computed_entrys_script_and_inputs(kb_ready, capsys):
+    computed_files(kb_ready)
+    put(kb_ready, "source-challenge", sc("open", basis=[computed_basis()]))
+    assert run(kb_ready, "challenge", "show", "source-challenge-0001") == 0
+    out = capsys.readouterr().out
+    assert f"    script {SCRIPT} current\n" in out
+    assert f"    input {INPUT} current\n" in out
+    kb_ready.write(SCRIPT, SCRIPT_TEXT + "changed\n")
+    assert run(kb_ready, "challenge", "show", "source-challenge-0001") == 0
+    assert f"    script {SCRIPT} stale (the working file has other bytes)\n" in capsys.readouterr().out

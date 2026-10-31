@@ -41,7 +41,7 @@ from kblam.gitdir import committed_record
 from kblam.k13 import _canonical_kind                      # K13's one rule for a record's canonical path
 from kblam.records import Record
 from kblam.rules import Issue
-from kblam.sources import SourceReader, sha256_hex
+from kblam.sources import FileRef, SourceReader, sha256_hex
 from kblam.store import StoreError, display_path
 from kblam.view import KBView, load_view
 
@@ -111,6 +111,10 @@ def parse_evidence(cfg: Config, spec: str) -> dict:
         if not value.strip():
             raise StoreError(f"--evidence {spec!r} has an empty {name}; it takes "
                              f"PROVENANCE:PATH:LOCATOR")
+    if provenance == "computed":
+        raise StoreError(f"--evidence provenance {provenance!r} is only for a source challenge's basis, "
+                         f"which records the script and its inputs; give the decision's evidence the "
+                         f"provenance of the cited file itself (observed for an output you read)")
     if provenance not in cfg.provenance:
         raise StoreError(f"--evidence provenance {provenance!r} is not one of {', '.join(cfg.provenance)} "
                          f"([review] provenance)")
@@ -451,11 +455,13 @@ def _fill_basis(cfg: Config, rec_id: str, meta, source: dict, reader: SourceRead
                 installed_basis=()) -> None:
     """Every basis entry with a null sha256 gets the working file's sha256, and the pin auto_pin gives,
     unless the entry is on the source itself, which gets source.sha256 and no pin (SPEC §5.2.3 Basis).
+    A computed entry's null `script.sha256` and `inputs[].sha256` are filled the same way.
 
     A new or changed entry that gives a sha256 must resolve to those bytes (SPEC §5.2.5: a given value is
-    verified, never replaced). `installed_basis` is the installed record's basis, as plain data: an entry
-    put over an installed record exactly as it stands was verified when it was installed, so it is not
-    read again, and a basis that only carries over stays valid when another source is unavailable."""
+    verified, never replaced), and so must a computed entry's given script and input hashes.
+    `installed_basis` is the installed record's basis, as plain data: an entry put over an installed
+    record exactly as it stands was verified when it was installed, so it is not read again, and a basis
+    that only carries over stays valid when another source is unavailable."""
     entries = meta.get("basis")
     if not isinstance(entries, list):
         return
@@ -466,8 +472,11 @@ def _fill_basis(cfg: Config, rec_id: str, meta, source: dict, reader: SourceRead
             continue
         path = entry["path"]
         on_source = source_key is not None and _key(cfg, path) == source_key
-        if isinstance(entry.get("sha256"), str) and plain_data(entry) not in known:
+        changed = plain_data(entry) not in known
+        if changed and (isinstance(entry.get("sha256"), str)
+                        or entry.get("provenance") == "computed"):
             _verify_basis(cfg, rec_id, index, entry, reader, source)
+        _fill_computed(entry, reader)
         if entry.get("sha256") is None:
             if on_source and isinstance(source.get("sha256"), str):
                 entry["sha256"] = source["sha256"]
@@ -483,16 +492,60 @@ def _fill_basis(cfg: Config, rec_id: str, meta, source: dict, reader: SourceRead
                     entry["repo"], entry["commit"], entry["blob"] = pin.repo, pin.commit, pin.blob
 
 
+def _fill_computed(entry: dict, reader: SourceReader) -> None:
+    """A computed basis entry's null script and input hashes get the working file's sha256, as the
+    entry's own does. A missing working file leaves the hash null, and schema_issues reports it."""
+    if entry.get("provenance") != "computed":
+        return
+    script = entry.get("script")
+    nested = [script] if isinstance(script, dict) else []
+    inputs = entry.get("inputs")
+    if isinstance(inputs, list):
+        nested += [item for item in inputs if isinstance(item, dict)]
+    for ref in nested:
+        path = ref.get("path")
+        if ref.get("sha256") is not None or not isinstance(path, str):
+            continue
+        working = reader.working(path)
+        if working is not None:
+            ref["sha256"] = sha256_hex(working)
+
+
 def _verify_basis(cfg: Config, rec_id: str, index: int, entry: dict, reader: SourceReader,
                   source: dict) -> None:
     """A basis entry that gives a sha256 resolves to those bytes (SPEC §5.2.5), the way the source's
-    reference is resolved: an entry on the source itself is read at the source's pin."""
-    resolved = reader.resolve(records.file_ref(entry), pinned_source=records.file_ref(source))
+    reference is resolved: an entry on the source itself is read at the source's pin. A computed
+    entry's script and inputs are two-key references read on their own."""
+    if isinstance(entry.get("sha256"), str):
+        resolved = reader.resolve(records.file_ref(entry), pinned_source=records.file_ref(source))
+        if not resolved.state.available:
+            raise StoreError(f"{rec_id}: basis[{index}] {entry.get('path')} does not resolve to the "
+                             f"recorded bytes ({resolved.message}); correct the sha256, restore those "
+                             f"bytes, or set sha256 to null and put writes the working file's")
+    if entry.get("provenance") != "computed":
+        return
+    script = entry.get("script")
+    if isinstance(script, dict):
+        _verify_computed_ref(rec_id, f"basis[{index}].script", script, reader)
+    inputs = entry.get("inputs")
+    if isinstance(inputs, list):
+        for i, nested in enumerate(inputs):
+            if isinstance(nested, dict):
+                _verify_computed_ref(rec_id, f"basis[{index}].inputs[{i}]", nested, reader)
+
+
+def _verify_computed_ref(rec_id: str, label: str, nested: dict, reader: SourceReader) -> None:
+    """A computed entry's given script or input sha256 resolves to those bytes, as the entry's own is
+    verified (a null one is filled by put)."""
+    path, sha256 = nested.get("path"), nested.get("sha256")
+    if not isinstance(path, str) or not isinstance(sha256, str):
+        return
+    resolved = reader.resolve(FileRef(path, sha256, None, None, None, None))
     if resolved.state.available:
         return
-    raise StoreError(f"{rec_id}: basis[{index}] {entry.get('path')} does not resolve to the recorded bytes "
-                     f"({resolved.message}); correct the sha256, restore those bytes, or set sha256 to "
-                     f"null and put writes the working file's")
+    raise StoreError(f"{rec_id}: {label} {path} does not resolve to the recorded bytes "
+                     f"({resolved.message}); correct the sha256, restore those bytes, or set sha256 "
+                     f"to null and put writes the working file's")
 
 
 def _check_task_fresh(cfg: Config, rec: Record, rec_id: str, view: KBView, receipt: dict) -> None:

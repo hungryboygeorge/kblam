@@ -164,8 +164,11 @@ def _effective_decision(rec: Record) -> dict | None:
 def _primary(view, entry: dict, path) -> bool:
     """A primary evidence entry (SPEC §5.2.3): a provenance in [review] primary_provenance, and a path
     whose resolved target is outside findings/, the review root, .kblam/ and every history_dirs folder.
-    A challenge, or a paraphrase of one, is not primary evidence."""
-    if entry.get("provenance") not in view.cfg.primary_provenance or not isinstance(path, str):
+    A challenge, or a paraphrase of one, is not primary evidence. `computed` is a basis provenance
+    only (K13 reports it on decision evidence), so it never counts here."""
+    if (entry.get("provenance") == "computed"
+            or entry.get("provenance") not in view.cfg.primary_provenance
+            or not isinstance(path, str)):
         return False
     try:
         target = paths.resolve(view.cfg, path)

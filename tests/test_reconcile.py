@@ -176,7 +176,8 @@ def test_untrusted_validation_never_opens_state_references(kb, monkeypatch, loca
     assert rules.validate(view) == []
     challenge = next(rec for rec in view.records if rec.kind == "source-challenge")
     if location == "basis":
-        assert not k13._is_primary(view, challenge.data["basis"][0])
+        assert not k13._is_primary(view, SourceReader(kb.cfg, view, trust_state=False),
+                                   challenge.data["basis"][0])
     if location in ("source", "snapshot"):
         trusted = k13.challenge_info(view, SourceReader(kb.cfg, view), challenge)
         assert trusted.resolved.state is (State.CURRENT if location == "source" else State.PINNED)

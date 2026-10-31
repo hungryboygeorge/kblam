@@ -22,8 +22,8 @@ def _config(kb, review: str):
 def test_review_defaults(kb):
     cfg = kb.cfg
     assert cfg.review_dir == "research-review"
-    assert cfg.provenance == ("observed", "decoded", "inferred", "unknown")
-    assert cfg.primary_provenance == ("observed", "decoded")
+    assert cfg.provenance == ("observed", "decoded", "computed", "inferred", "unknown")
+    assert cfg.primary_provenance == ("observed", "decoded", "computed")
     assert cfg.review_path == kb.root.resolve() / "research-review"
     assert cfg.review_staging_dir == cfg.state_dir / "review-staging"
     assert cfg.review_receipts_dir == cfg.state_dir / "review-receipts"

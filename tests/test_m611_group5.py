@@ -323,7 +323,7 @@ def test_confirming_without_primary_provenance_is_refused(kb, source_repo):
     changed: the staged record and its receipt, then the record, the review index, the registry and
     tree.hash, and nothing else — both reads and the refusal change nothing. Diagnostics: the K13 issue
     "source-challenge-0001 is confirmed with no primary support; a confirmation needs a basis entry whose provenance
-    is one of observed, decoded and whose resolved path is outside findings/, research-review/ and the
+    is one of observed, decoded, computed and whose resolved path is outside findings/, research-review/ and the
     history folders" on source-challenge-0001's `basis:` line, then the refusal line. The source repository is untouched. `validate` exits 0 afterwards and the record stays open.
     Acceptance 5: a decision needs support kblam can hash as primary."""
     staged = stage(kb, source_repo, by="reviewer-a",
@@ -334,7 +334,7 @@ def test_confirming_without_primary_provenance_is_refused(kb, source_repo):
     run = refuse_confirmation(kb, source_repo, SC)
 
     message = ("source-challenge-0001 is confirmed with no primary support; a confirmation needs a basis entry whose "
-               f"provenance is one of observed, decoded and whose resolved path is outside findings/, "
+               f"provenance is one of observed, decoded, computed and whose resolved path is outside findings/, "
                f"{REVIEW}/ and the history folders")
     refusal(kb, run, message)
     exactly(read(kb, source_repo, "validate"), f"{OK}\n", "validate")
@@ -366,7 +366,7 @@ def test_confirming_on_a_finding_alone_is_refused(kb, source_repo):
     run = refuse_confirmation(kb, source_repo, SC)
 
     refusal(kb, run, "source-challenge-0001 is confirmed with no primary support; a confirmation needs a basis entry "
-                     f"whose provenance is one of observed, decoded and whose resolved path is outside "
+                     f"whose provenance is one of observed, decoded, computed and whose resolved path is outside "
                      f"findings/, {REVIEW}/ and the history folders")
     exactly(read(kb, source_repo, "validate"), f"{OK_ONE}\n", "validate")
     assert installed(kb)["status"] == "open"
@@ -395,7 +395,7 @@ def test_confirming_on_a_history_document_alone_is_refused(kb, source_repo):
     run = refuse_confirmation(kb, source_repo, SC)
 
     refusal(kb, run, "source-challenge-0001 is confirmed with no primary support; a confirmation needs a basis entry "
-                     f"whose provenance is one of observed, decoded and whose resolved path is outside "
+                     f"whose provenance is one of observed, decoded, computed and whose resolved path is outside "
                      f"findings/, {REVIEW}/ and the history folders")
     exactly(read(kb, source_repo, "validate"), f"{OK}\n", "validate")
     assert installed(kb)["status"] == "open"

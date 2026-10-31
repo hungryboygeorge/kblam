@@ -92,6 +92,15 @@ def basis_entry(**fields) -> dict:
     return entry
 
 
+def computed_entry(**fields) -> dict:
+    """A basis entry whose provenance is computed: the output file plus the script and one input."""
+    entry = basis_entry(provenance="computed",
+                        script={"path": SOURCE, "sha256": ZERO64},
+                        inputs=[{"path": SOURCE, "sha256": ZERO64}])
+    entry.update(fields)
+    return entry
+
+
 def citation(**fields) -> dict:
     entry = {"ordinal": 1, "path": SOURCE, "range": [2, 3], "tag_sha256": ZERO64}
     entry.update(fields)
@@ -562,6 +571,73 @@ def test_a_staged_basis_entry_may_leave_its_hash_and_pin_null():
     assert rows(rec) == [expect("source-challenge", "K13", "basis[0].sha256: required", rec, "basis")]
     assert rows(rec, staged=True) == []
     assert rows(parse("source-challenge", basis=[basis_entry()])) == []       # provisional: no pin needed
+
+
+def test_a_computed_basis_entry_names_its_script_and_inputs():
+    """The two keys are required of a computed entry alone: an entry of another provenance that lacks
+    them is exactly the old, valid shape (SPEC §5.2.3 Basis)."""
+    assert rows(parse("source-challenge", basis=[computed_entry()])) == []
+    assert rows(parse("source-challenge", basis=[basis_entry()])) == []
+    explanation = ("a computed basis entry names the script that produced its file (script: path and "
+                   "sha256) and the inputs the script read (inputs: a list of path and sha256)")
+    entry = computed_entry()
+    del entry["script"]
+    rec = parse("source-challenge", basis=[entry])
+    assert rows(rec) == [expect("source-challenge", "K13",
+                                f"basis[0]: missing key 'script'; {explanation}", rec, "basis")]
+    entry = computed_entry()
+    del entry["inputs"]
+    rec = parse("source-challenge", basis=[entry])
+    assert rows(rec) == [expect("source-challenge", "K13",
+                                f"basis[0]: missing key 'inputs'; {explanation}", rec, "basis")]
+    rec = parse("source-challenge", basis=[computed_entry(inputs=[])])
+    assert rows(rec) == [expect("source-challenge", "K13",
+                                "basis[0].inputs: empty; a computed basis entry lists at least one input "
+                                "file the script read, each with its path and sha256", rec, "basis")]
+
+
+@pytest.mark.parametrize("name", ["script", "inputs"])
+def test_only_a_computed_entry_may_carry_script_and_inputs(name):
+    entry = basis_entry(**{name: {"path": SOURCE, "sha256": ZERO64}})
+    rec = parse("source-challenge", basis=[entry])
+    assert rows(rec) == [expect("source-challenge", "K13",
+                                f"basis[0]: unknown key '{name}'; script and inputs belong only to an "
+                                f"entry whose provenance is computed, so set provenance: computed or "
+                                f"remove the key", rec, "basis")]
+
+
+def test_a_computed_entrys_script_and_inputs_are_two_key_references():
+    def one(fields: dict) -> list[str]:
+        rec = parse("source-challenge", basis=[computed_entry(**fields)])
+        return [issue.message for issue in schema_issues(rec, staged=False)]
+
+    assert one({"script": {"path": SOURCE, "sha256": ZERO64, "colour": "blue"}}) == [
+        "basis[0].script: unknown key 'colour'"]
+    assert one({"script": {"path": SOURCE}}) == ["basis[0].script: missing key 'sha256'"]
+    assert one({"script": [SOURCE]}) == ["basis[0].script: expected a mapping with path and sha256"]
+    assert one({"script": {"path": "/absolute.py", "sha256": ZERO64}}) == [
+        "basis[0].script.path: absolute path"]
+    assert one({"script": {"path": SOURCE, "sha256": "A" * 64}}) == [
+        "basis[0].script.sha256: expected 64 lowercase hex digits"]
+    assert one({"inputs": {"path": SOURCE, "sha256": ZERO64}}) == [
+        "basis[0].inputs: expected a list of path and sha256 mappings"]
+    assert one({"inputs": ["not a reference"]}) == [
+        "basis[0].inputs[0]: expected a mapping with path and sha256"]
+    entry = computed_entry()
+    del entry["inputs"][0]["sha256"]
+    rec = parse("source-challenge", basis=[entry])
+    assert [issue.message for issue in schema_issues(rec, staged=False)] == [
+        "basis[0].inputs[0]: missing key 'sha256'"]
+
+
+def test_a_staged_computed_entry_may_leave_its_nested_hashes_null():
+    entry = computed_entry(sha256=None, script={"path": SOURCE, "sha256": None},
+                           inputs=[{"path": SOURCE, "sha256": None}])
+    rec = parse("source-challenge", basis=[entry])
+    assert [issue.message for issue in schema_issues(rec, staged=False)] == [
+        "basis[0].sha256: required", "basis[0].script.sha256: required",
+        "basis[0].inputs[0].sha256: required"]
+    assert rows(rec, staged=True) == []
 
 
 def test_scope_classification_usable_and_limits():

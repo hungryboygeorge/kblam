@@ -31,7 +31,7 @@ from kblam import (decisions, gitpin, k13, k14, k15, matching, paths, receipts, 
 from kblam.config import Config
 from kblam.finding import ID_RE as FINDING_ID_RE
 from kblam.finding import fingerprint, normalise_newlines
-from kblam.sources import SourceReader, sha256_hex
+from kblam.sources import FileRef, SourceReader, State, sha256_hex
 from kblam.store import StoreError, display_path, history_names
 from kblam.view import load_view
 
@@ -1079,7 +1079,8 @@ def _state_text(resolved) -> str:
 
 
 def _basis_lines(reader, basis, source: dict) -> list[str]:
-    """One line per basis entry: its path, state, locator, role and provenance. A basis entry on the
+    """One line per basis entry: its path, state, locator, role and provenance, then for a computed
+    entry one indented line for the script and one per input with their states. A basis entry on the
     source's canonical key and without a pin of its own is read at the source's pin (SPEC §5.2.3)."""
     if not isinstance(basis, list) or not basis:
         return ["  none"]
@@ -1093,7 +1094,33 @@ def _basis_lines(reader, basis, source: dict) -> list[str]:
         out.append(f"  {_text(entry.get('path'))} {_state_text(resolved)}: "
                    f"{_text(entry.get('locator'))} ({_text(entry.get('role'))}, "
                    f"{_text(entry.get('provenance'))})")
+        if entry.get("provenance") == "computed":
+            out += _computed_lines(reader, entry)
     return out
+
+
+def _computed_lines(reader, entry: dict) -> list[str]:
+    """A computed basis entry's script and inputs, each with the state it resolves to."""
+    lines = []
+    script = entry.get("script")
+    if isinstance(script, dict):
+        lines.append(f"    script {_text(script.get('path'))} {_two_key_state(reader, script)}")
+    inputs = entry.get("inputs")
+    if isinstance(inputs, list):
+        for nested in inputs:
+            if isinstance(nested, dict):
+                lines.append(f"    input {_text(nested.get('path'))} {_two_key_state(reader, nested)}")
+    return lines
+
+
+def _two_key_state(reader, nested: dict) -> str:
+    """The state of a computed entry's `{path, sha256}` reference, as _state_text prints it."""
+    path = nested.get("path")
+    if not isinstance(path, str):
+        return State.UNAVAILABLE.value
+    sha256 = nested.get("sha256")
+    return _state_text(reader.resolve(FileRef(path, sha256 if isinstance(sha256, str) else None,
+                                             None, None, None, None)))
 
 
 def _decision_lines(entries) -> list[str]:

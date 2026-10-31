@@ -70,8 +70,8 @@ OPTIONAL_KB = ("adjudicators", "history_id_terms")
 # SPEC §9 [review] (§5.2): the review root and the provenance vocabularies of basis and decision evidence.
 DEFAULT_REVIEW = {
     "root": "research-review",
-    "provenance": ["observed", "decoded", "inferred", "unknown"],
-    "primary_provenance": ["observed", "decoded"],
+    "provenance": ["observed", "decoded", "computed", "inferred", "unknown"],
+    "primary_provenance": ["observed", "decoded", "computed"],
 }
 
 
@@ -110,8 +110,8 @@ class Config:
     adjudicators: tuple[str, ...] | None = None
     history_id_terms: tuple[str, ...] | None = None
     review_dir: str = "research-review"
-    provenance: tuple[str, ...] = ("observed", "decoded", "inferred", "unknown")
-    primary_provenance: tuple[str, ...] = ("observed", "decoded")
+    provenance: tuple[str, ...] = ("observed", "decoded", "computed", "inferred", "unknown")
+    primary_provenance: tuple[str, ...] = ("observed", "decoded", "computed")
 
     @property
     def resolutions_path(self) -> Path:

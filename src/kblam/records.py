@@ -58,6 +58,7 @@ OUTCOME_KEYS = ("supports", "refutes", "inconclusive")
 
 COMMON_KEYS = ("schema", "id", "created", "creator", "status", "decisions", "proponent")
 REF_KEYS = ("path", "sha256", "repo", "commit", "blob", "snapshot")
+TWO_KEY_KEYS = ("path", "sha256")     # a computed basis entry's script and inputs: no pin, no snapshot
 ASSERTION_KEYS = ("lines", "text", "sha256", "occurrence")
 DECISION_KEYS = ("date", "by", "status", "reason", "evidence", "bind")
 KEYS = {  # every allowed top-level key per kind, in the order records are written
@@ -472,12 +473,18 @@ def _check_finding_ids(rec, top_key, prefix, value, staged, add, argument):
 # --- file references, decisions and the kind-specific fields ------------------------------------
 
 
-def _ref_mapping(rec, top_key, prefix, mapping, staged, add, extra_keys=()):
-    """One file reference (SPEC §5.2.2): REF_KEYS and the caller's extra keys, plus the pin rule."""
+def _ref_mapping(rec, top_key, prefix, mapping, staged, add, extra_keys=(), required_extras=None):
+    """One file reference (SPEC §5.2.2): REF_KEYS and the caller's extra keys, plus the pin rule.
+
+    `required_extras` names the extra keys that must be present; it defaults to `extra_keys`. A caller
+    whose extra key has its own missing-key message (a computed basis entry's script and inputs) passes
+    it in `extra_keys` but leaves it out here."""
+    if required_extras is None:
+        required_extras = extra_keys
     for name in mapping:
         if name not in REF_KEYS and name not in extra_keys:
             add(top_key, f"{prefix}: unknown key {name!r}")
-    for name in REF_KEYS + tuple(extra_keys):     # every extra key of a reference is required too
+    for name in REF_KEYS + tuple(required_extras):     # every required extra key of a reference is too
         if name not in mapping:
             add(top_key, f"{prefix}: missing key {name!r}")
     if "path" in mapping:
@@ -533,6 +540,44 @@ def _assertion(rec, top_key, prefix, value, staged, add):
         _check_int_min(rec, top_key, f"{prefix}.occurrence", value["occurrence"], staged, add, 1)
 
 
+def _two_key_ref(rec, top_key, prefix, value, staged, add):
+    """One `{path, sha256}` reference: a computed basis entry's script or one of its inputs."""
+    if staged and _blank(value):
+        return
+    if not isinstance(value, dict):
+        add(top_key, f"{prefix}: required" if _missing(value)
+            else f"{prefix}: expected a mapping with path and sha256")
+        return
+    for name in value:
+        if name not in TWO_KEY_KEYS:
+            add(top_key, f"{prefix}: unknown key {name!r}")
+    for name in TWO_KEY_KEYS:
+        if name not in value:
+            add(top_key, f"{prefix}: missing key {name!r}")
+    if "path" in value:
+        _check_path(rec, top_key, f"{prefix}.path", value["path"], staged, add, nullable=False)
+    if "sha256" in value:
+        _check_hex64(rec, top_key, f"{prefix}.sha256", value["sha256"], staged, add, None)
+
+
+def _two_key_refs(rec, top_key, prefix, value, staged, add):
+    """A non-empty list of `{path, sha256}` references: a computed basis entry's inputs."""
+    if staged and _blank(value):
+        return
+    if not isinstance(value, list):
+        add(top_key, f"{prefix}: required" if _missing(value)
+            else f"{prefix}: expected a list of path and sha256 mappings")
+        return
+    if not value:
+        add(top_key, f"{prefix}: empty; a computed basis entry lists at least one input file the "
+                     f"script read, each with its path and sha256")
+        return
+    for i, item in enumerate(value):
+        if staged and _blank(item):
+            continue
+        _two_key_ref(rec, top_key, f"{prefix}[{i}]", item, staged, add)
+
+
 def _check_basis(rec, top_key, prefix, value, staged, add, argument):
     if staged and _blank(value):
         return
@@ -551,14 +596,35 @@ def _check_basis(rec, top_key, prefix, value, staged, add, argument):
                 else f"{prefix}[{i}]: expected a basis entry")
             continue
         entry_prefix = f"{prefix}[{i}]"
+        computed = entry.get("provenance") == "computed"
+        # script and inputs belong to a computed entry only: they are allowed keys for every entry (so
+        # their own messages below are the only ones) but required for none (a non-computed entry that
+        # carries one is an error, and a computed entry's missing one has its own explanation).
         _ref_mapping(rec, top_key, entry_prefix, entry, staged, add,
-                     extra_keys=("locator", "role", "provenance"))
+                     extra_keys=("locator", "role", "provenance", "script", "inputs"),
+                     required_extras=("locator", "role", "provenance"))
         if "locator" in entry:
             _check_text(rec, top_key, f"{entry_prefix}.locator", entry["locator"], staged, add, None)
         if "role" in entry:
             _check_enum(rec, top_key, f"{entry_prefix}.role", entry["role"], staged, add, ROLES)
         if "provenance" in entry:
             _check_name(rec, top_key, f"{entry_prefix}.provenance", entry["provenance"], staged, add, None)
+        if computed:
+            for name in ("script", "inputs"):
+                if name not in entry:
+                    add(top_key, f"{entry_prefix}: missing key {name!r}; a computed basis entry names "
+                                 f"the script that produced its file (script: path and sha256) and the "
+                                 f"inputs the script read (inputs: a list of path and sha256)")
+            if "script" in entry:
+                _two_key_ref(rec, top_key, f"{entry_prefix}.script", entry["script"], staged, add)
+            if "inputs" in entry:
+                _two_key_refs(rec, top_key, f"{entry_prefix}.inputs", entry["inputs"], staged, add)
+        else:
+            for name in ("script", "inputs"):
+                if name in entry:
+                    add(top_key, f"{entry_prefix}: unknown key {name!r}; script and inputs belong only "
+                                 f"to an entry whose provenance is computed, so set provenance: "
+                                 f"computed or remove the key")
 
 
 def _check_outcomes(rec, top_key, prefix, value, staged, add, argument):
