@@ -29,6 +29,7 @@ from test_check import (E1, E2, N, N2, do_put, jkb, kinds, open_ids, quantity, r
                         stage)
 
 REASON = "the MX-100 figure is the other warm-up phase"
+N_EDITED = "The motor holds a steady output after ninety seconds of warm-up."
 
 
 def state(claim: str, scope: list[str] | None = None) -> str:
@@ -648,6 +649,42 @@ def test_an_older_rejected_items_reaffirm_refusal_names_steps_that_work(jkb, cap
     stamped, = load_items(jkb.cfg)
     assert (stamped.id, stamped.new_state, stamped.existing_state) == (item.id, state(N), state(E1))
     assert run(jkb, "resolve", item.id, "--distinct", REASON) == 0
+    assert run(jkb, "put", shown) == 0
+    assert open_ids(jkb) == []
+
+
+def test_an_older_rejected_items_refusal_reports_a_staged_copy_edited_since(jkb, capsys, monkeypatch):
+    """F4 R1: a staged copy edited since the item was raised is closed by the printed put, so the refusal
+    must not name a resolve of the old item; it names the put, and the steps it prints work (D49)."""
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
+    staged = stage(jkb, "F-0002", "drift", N)
+    assert run(jkb, "put", str(staged)) == 4
+    item, = load_items(jkb.cfg)
+    jkb.fake.relations[(E1, N_EDITED)] = ("same_fact", 0.93, 0.91)
+    stage(jkb, "F-0002", "drift", N_EDITED)  # the same staged path, a different claim
+    strip_states(jkb)  # an item written before M6.10, whose staged copy no longer matches it
+    before = seed_ledger(jkb)
+    shown = staged.relative_to(jkb.root).as_posix()
+    capsys.readouterr()
+    assert run(jkb, "resolve", item.id, "--reaffirm") == 1
+    assert capsys.readouterr().err == (
+        f"kblam resolve: {item.id} is a rejected item recorded by an older kblam, without the state hashes "
+        f"a resolution needs; the put was refused, so there is nothing to reaffirm, and the staged F-0002 has "
+        f"changed since. Run kblam put {shown}: the put closes {item.id}, and a put that is still refused "
+        f"prints the new item to resolve\n")
+    assert snapshot(jkb) == before and open_ids(jkb) == [item.id]  # the refusal wrote nothing
+
+    # D49: the printed put closes the old item and names the new one it records
+    monkeypatch.chdir(jkb.root)
+    capsys.readouterr()
+    assert run(jkb, "put", shown) == 4
+    raised, = open_ids(jkb)
+    assert raised != item.id and raised in capsys.readouterr().out  # the new item to resolve, as printed
+    closed = next(i for i in load_items(jkb.cfg) if i.id == item.id)
+    assert (closed.status, closed.close_reason) == ("closed", "the staged finding changed")
+
+    assert run(jkb, "resolve", raised, "--distinct", REASON) == 0
     assert run(jkb, "put", shown) == 0
     assert open_ids(jkb) == []
 

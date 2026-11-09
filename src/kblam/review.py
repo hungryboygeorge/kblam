@@ -19,12 +19,13 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 
 from kblam import resolutions
 from kblam.check import (CONFLICT, QUANTITY_CONFLICT, RESTATES, REVISION, SAME_FACT, Checker, CheckResult,
                          Verdict, not_raised_rule)
 from kblam.config import Config
-from kblam.finding import FILENAME_RE, ID_RE, Finding, fingerprint, id_number
+from kblam.finding import FILENAME_RE, ID_RE, Finding, fingerprint, id_number, parse_finding
 from kblam.jev import CACHE_NAME, PairCache, Side
 from kblam.view import KBView, load_view
 from kblam.writes import locked
@@ -486,19 +487,39 @@ def _state_in_tree(cfg: Config, item: ReviewItem, findings: dict[str, Finding], 
         f"the state hashes on its rejected item, which can then be resolved")
 
 
-def _staged_finding(cfg: Config, finding_id: str) -> str | None:
-    """The staged copy of `finding_id` in `.kblam/staging`, spelled for a printed command (repository-
-    relative, shell-quoted), or None when none is staged. A rejected item's new finding is never
-    installed, so a refused put can only be run again on a staged file."""
+def _staged_path(cfg: Config, finding_id: str) -> Path | None:
+    """The staged copy of `finding_id` in `.kblam/staging`, or None when none is staged. A rejected item's
+    new finding is never installed, so a refused put can only be run again on a staged file."""
     if not cfg.staging_dir.is_dir():
         return None
     for path in sorted(cfg.staging_dir.rglob("F-*.md")):
         match = FILENAME_RE.match(path.name)
         if match and match.group(1) == finding_id:
-            from kblam.review_stage import _shell_word  # avoid an import cycle: review_stage imports store
-            from kblam.store import display_path  # avoid an import cycle: store imports review
-            return _shell_word(display_path(cfg, path))
+            return path
     return None
+
+
+def _staged_finding(cfg: Config, finding_id: str) -> str | None:
+    """The staged copy of `finding_id`, spelled for a printed command (repository-relative, shell-quoted),
+    or None when none is staged."""
+    path = _staged_path(cfg, finding_id)
+    if path is None:
+        return None
+    from kblam.review_stage import _shell_word  # avoid an import cycle: review_stage imports store
+    from kblam.store import display_path  # avoid an import cycle: store imports review
+    return _shell_word(display_path(cfg, path))
+
+
+def _staged_fingerprint(cfg: Config, path: Path) -> str | None:
+    """The fingerprint of the staged file at `path`, computed as an item's `new_fp` is (SPEC §5.1), or
+    None when the file cannot be read or parsed."""
+    from kblam.store import display_path  # avoid an import cycle: store imports review
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    finding = parse_finding(display_path(cfg, path), raw)
+    return fingerprint(finding, cfg.scope_separator) if finding.ok else None
 
 
 def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
@@ -556,14 +577,21 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
                         if state is None:  # recorded before M6.10: the tree must still hold that version
                             _state_in_tree(cfg, item, findings, fps, finding_id, fp)
                 except ReviewError:
-                    staged = _staged_finding(cfg, item.new_id)
-                    if staged is not None:
+                    path = _staged_path(cfg, item.new_id)
+                    if path is not None:
+                        staged = _staged_finding(cfg, item.new_id)
+                        if _staged_fingerprint(cfg, path) == item.new_fp:
+                            raise ReviewError(
+                                f"{item_id} is a rejected item recorded by an older kblam, without the state "
+                                f"hashes a resolution needs; the put was refused, so there is nothing to "
+                                f"reaffirm. Run kblam put {staged} again: a put that is still refused records "
+                                f"the state hashes. Then, if the two findings state different facts, run kblam "
+                                f"resolve {item_id} --distinct REASON") from None
                         raise ReviewError(
                             f"{item_id} is a rejected item recorded by an older kblam, without the state hashes "
-                            f"a resolution needs; the put was refused, so there is nothing to reaffirm. Run "
-                            f"kblam put {staged} again: a put that is still refused records the state hashes. "
-                            f"Then, if the two findings state different facts, run kblam resolve {item_id} "
-                            f"--distinct REASON") from None
+                            f"a resolution needs; the put was refused, so there is nothing to reaffirm, and the "
+                            f"staged {item.new_id} has changed since. Run kblam put {staged}: the put closes "
+                            f"{item_id}, and a put that is still refused prints the new item to resolve") from None
                     raise ReviewError(
                         f"{item_id} is a rejected item recorded by an older kblam, without the state hashes a "
                         f"resolution needs, and its finding is no longer staged at that version, so neither "
