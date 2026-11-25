@@ -7,9 +7,10 @@
   other side of the pair stayed as it was. Each is either the correction the reject asked for or
   rewording to get past the check, which the skill forbids; the adjudicator reads both findings to tell
   which. `put` records the fingerprint that went in (`closed_fp`) when it closes a rejected item.
-- `--stats` counts each verdict's closed items, closed with `kblam resolve --distinct` (a false alarm) or
-  otherwise (an edit, a merge or a removal), and applies §10.7: once 20 of the items a verdict is judged
-  on have closed, recalibrating it is due when the distinct share exceeds its mode's bar.
+- `--stats` counts each verdict's closed items, closed as distinct (`kblam resolve --distinct` or
+  `--reaffirm`) (a false alarm) or otherwise (an edit, a merge or a removal), and applies §10.7: once 20 of
+  the items a verdict is judged on have closed, recalibrating it is due when the distinct share exceeds its
+  mode's bar.
 """
 
 from __future__ import annotations
@@ -153,8 +154,8 @@ def _percent(part: int, whole: int) -> str:
 
 
 def stats_lines(rows: list[VerdictStats]) -> list[str]:
-    lines = ["kblam items --stats: closed items per verdict; distinct means closed with kblam resolve --distinct, "
-             "a false alarm (SPEC §10.7)"]
+    lines = ["kblam items --stats: closed items per verdict; distinct means closed with kblam resolve --distinct "
+             "or --reaffirm, a false alarm (SPEC §10.7)"]
     for row in rows:
         counts = (f"rejected items {row.rejected_closed} closed ({row.rejected_distinct} distinct, "
                   f"{row.rejected_closed - row.rejected_distinct} otherwise), review items {row.review_closed} "

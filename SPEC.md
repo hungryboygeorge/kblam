@@ -1421,8 +1421,8 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   earlier resolution is the pair's last `distinct` line in the file; when that line is itself a
   reaffirmation, its first reason and date are carried over, so the reason never nests. The line
   format is fixed, so the earlier item's ID is not recorded. `--reaffirm` is refused for a
-  `revision` item, which has one side, for a rejected item, whose finding is not installed, and for
-  a pair never resolved `distinct`. `resolve` refuses an unchecked item.
+  `revision` item, which has one side, for a rejected item, whose refused version is not
+  installed, and for a pair never resolved `distinct`. `resolve` refuses an unchecked item.
   - `resolve` appends each resolution to `kblam.resolutions.jsonl` at the repository root, a
     committed, append-only file (one JSON object per line: the sides as (ID, state hash) pairs, the
     kind `distinct` or `not_revision`, the reason and the date). Git merges it with the
@@ -2983,8 +2983,9 @@ reject nothing (§6.4) until they are recalibrated.
 
 After calibration the verdicts are watched in use. This is not a pre-registered test: which pairs
 get checked, and so which items exist, depends on the pipeline (desk-jev-wording A3). For each
-verdict, the items it raised that have closed are counted: an item closed with `resolve --distinct`
-is a false alarm, and one closed by an edit, a merge, a removal or §6.4's not-raised rule is not.
+verdict, the items it raised that have closed are counted: an item closed as distinct
+(`resolve --distinct` or `--reaffirm`) is a false alarm, and one closed by an edit, a merge, a
+removal or §6.4's not-raised rule is not.
 Some of the latter were false alarms that an unrelated edit closed, so the measured share of false
 alarms is a lower bound. A verdict the not-raised rule holds back raises no item, so it is in
 neither count, and `restates_and_extends` is measured without the pairs linked by `depends_on` and

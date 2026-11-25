@@ -1123,6 +1123,24 @@ def test_a_second_refused_put_names_the_open_rejected_item(jkb, capsys):
     assert run(jkb, "put", str(staged)) == 0
 
 
+def test_a_refused_put_over_an_open_quantity_conflict_names_no_resolve(jkb, capsys):
+    """B1: a quantity_conflict records no item and no resolution closes one, so a refused put over the item an
+    earlier check raised prints the verdict's own line: it names no resolve, which would fail (D49)."""
+    jkb.add("F-0001", "motor", E1, extra=quantity("curve ratio", 1.0017))
+    jkb.add("F-0002", "drift", N, extra=quantity("curve ratio", 1.0020))
+    assert run(jkb, "check") == 1  # the conflict inside the tree: review items, not refused puts
+    before = open_ids(jkb)
+    assert before  # the quantity_conflict item is open
+    capsys.readouterr()
+
+    assert run(jkb, "put", str(edit_finding(jkb.cfg, "F-0002"))) == 4  # unchanged, so the conflict refuses it
+    out = capsys.readouterr().out
+    assert "quantity_conflict" in out
+    assert "kblam resolve" not in out  # no resolution closes a quantity_conflict (§6.3)
+    assert "F-0001" in out and "F-0002" in out  # the verdict's line names both findings
+    assert open_ids(jkb) == before  # the refused put leaves every open item as it stands
+
+
 def test_an_empty_record_keeps_duplicate_closed_lines(kb):
     kb.add("F-0001", "motor", E1)
     closed = ReviewItem("R-00000001", "review", "closed", "F-0002", "00000000000a", "F-0001", "00000000000b",

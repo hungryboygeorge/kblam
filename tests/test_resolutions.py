@@ -21,7 +21,7 @@ from kblam import cli, jev_prompts, resolutions
 from kblam.config import RESOLUTIONS_NAME, load_config
 from kblam.finding import fingerprint_v1, parse_finding
 from kblam.jev import PairCache, Side
-from kblam.review import REVIEW_NAME, ReviewItem, load_items, save_items
+from kblam.review import REVIEW_NAME, ReviewItem, item_id_of, load_items, save_items
 from kblam.store import edit_finding
 from kblam.view import load_view
 
@@ -30,6 +30,7 @@ from test_check import (E1, E2, N, N2, do_put, jkb, kinds, open_ids, quantity, r
 
 REASON = "the MX-100 figure is the other warm-up phase"
 N_EDITED = "The motor holds a steady output after ninety seconds of warm-up."
+E1_EDITED = "The motor draws 1.8 A while the lamp is warming."
 
 
 def state(claim: str, scope: list[str] | None = None) -> str:
@@ -604,9 +605,9 @@ def test_reaffirm_refuses_a_rejected_item_whose_finding_is_not_installed(jkb, ca
     capsys.readouterr()
     assert run(jkb, "resolve", item.id, "--reaffirm") == 1
     assert capsys.readouterr().err == (
-        f"kblam resolve: {item.id} is a rejected item: the put was refused, so the finding it names is not "
-        f"installed and there is nothing to reaffirm. If the two findings state different facts, run kblam "
-        f"resolve {item.id} --distinct REASON; the staged finding then puts through\n")
+        f"kblam resolve: {item.id} is a rejected item: the put was refused, so the refused version of F-0002 is "
+        f"not installed and there is nothing to reaffirm. If the two findings state different facts, run kblam "
+        f"resolve {item.id} --distinct REASON; an unchanged staged finding then puts through\n")
     assert snapshot(jkb) == before and open_ids(jkb) == [item.id]  # the refusal wrote nothing
     # D49: the step the message names works
     assert run(jkb, "resolve", item.id, "--distinct", REASON) == 0
@@ -681,6 +682,82 @@ def test_an_older_rejected_items_refusal_reports_a_staged_copy_edited_since(jkb,
     assert run(jkb, "put", shown) == 4
     raised, = open_ids(jkb)
     assert raised != item.id and raised in capsys.readouterr().out  # the new item to resolve, as printed
+    closed = next(i for i in load_items(jkb.cfg) if i.id == item.id)
+    assert (closed.status, closed.close_reason) == ("closed", "the staged finding changed")
+
+    assert run(jkb, "resolve", raised, "--distinct", REASON) == 0
+    assert run(jkb, "put", shown) == 0
+    assert open_ids(jkb) == []
+
+
+def test_an_older_rejected_items_refusal_when_the_existing_finding_changed(jkb, capsys, monkeypatch):
+    """B2: the staged copy still matches the item, but the finding it was checked against changed since, so
+    a re-put records a new item; the refusal must not name a resolve of the old one, and the steps it prints
+    work (D49)."""
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
+    staged = stage(jkb, "F-0002", "drift", N)
+    assert run(jkb, "put", str(staged)) == 4
+    item, = load_items(jkb.cfg)
+    strip_states(jkb)  # an item written before M6.10, whose staged copy still matches it
+    assert rewrite(jkb, "F-0001", E1, E1_EDITED).ok  # the existing side moves: the default relation is unrelated
+    jkb.fake.relations[(E1_EDITED, N)] = ("same_fact", 0.93, 0.91)  # so the re-put is refused too
+    shown = staged.relative_to(jkb.root).as_posix()
+    capsys.readouterr()
+    assert run(jkb, "resolve", item.id, "--reaffirm") == 1
+    err = capsys.readouterr().err
+    assert err == (
+        f"kblam resolve: {item.id} is a rejected item recorded by an older kblam, without the state hashes a "
+        f"resolution needs; the put was refused, so there is nothing to reaffirm. Run kblam put {shown} again: a "
+        f"put that is still refused prints the item to resolve, and a put that goes in closes {item.id}\n")
+    assert f"resolve {item.id} --distinct" not in err
+
+    # D49: the printed put prints the new item to resolve and leaves the old one open
+    monkeypatch.chdir(jkb.root)
+    capsys.readouterr()
+    assert run(jkb, "put", shown) == 4
+    out = capsys.readouterr().out
+    new_id, = set(open_ids(jkb)) - {item.id}
+    assert new_id in out
+
+    assert run(jkb, "resolve", new_id, "--distinct", REASON) == 0
+    assert run(jkb, "put", shown) == 0  # the put goes in, and closes the old item with it
+    assert open_ids(jkb) == []
+
+
+def test_an_older_rejected_items_refusal_with_a_v1_staged_copy(jkb, capsys, monkeypatch):
+    """NIT 3: an item whose fingerprints are in the v1 format, with a byte-identical staged copy, was wrongly
+    told the copy had changed. It is the older-item case, so the refusal names no resolve of it (D49)."""
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
+    staged = stage(jkb, "F-0002", "drift", N)
+    assert run(jkb, "put", str(staged)) == 4
+    strip_states(jkb)  # an item written before M6.10, whose staged copy is still in .kblam/staging
+    item, = load_items(jkb.cfg)
+    staged_finding = parse_finding(staged.relative_to(jkb.root).as_posix(), staged.read_bytes())
+    installed = next(f for f in load_view(jkb.cfg).findings if f.file_id == "F-0001")
+    item.new_fp, item.existing_fp = fingerprint_v1(staged_finding), fingerprint_v1(installed)
+    # a pre-v2 item's ID is the hash of its v1 fingerprints; keeping the v2-based one would collide with the
+    # ID the next refused put gives this pair, so its new line could not be recorded
+    item.id = item_id_of(item)
+    save_items(jkb.cfg, [item])
+    shown = staged.relative_to(jkb.root).as_posix()
+    capsys.readouterr()
+    assert run(jkb, "resolve", item.id, "--reaffirm") == 1
+    err = capsys.readouterr().err
+    assert err == (
+        f"kblam resolve: {item.id} is a rejected item recorded by an older kblam, without the state hashes a "
+        f"resolution needs; the put was refused, so there is nothing to reaffirm. Run kblam put {shown} again: a "
+        f"put that is still refused prints the item to resolve, and a put that goes in closes {item.id}\n")
+    assert "the staged F-0002 has changed since" not in err
+    assert f"resolve {item.id} --distinct" not in err
+
+    # D49: the printed put closes the old item and prints the new one to resolve
+    monkeypatch.chdir(jkb.root)
+    capsys.readouterr()
+    assert run(jkb, "put", shown) == 4
+    raised, = open_ids(jkb)
+    assert raised != item.id and raised in capsys.readouterr().out
     closed = next(i for i in load_items(jkb.cfg) if i.id == item.id)
     assert (closed.status, closed.close_reason) == ("closed", "the staged finding changed")
 

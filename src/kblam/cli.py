@@ -21,8 +21,8 @@ from kblam.hook import run as run_hook
 from kblam.jev import CallInfo, CostBucket, JevClient, JevUnavailable, cost_summary, jev_settings, smoke_sides
 from kblam.lock import LockError
 from kblam.recheck import RecheckError, shown
-from kblam.review import (Recorded, ReviewError, audit, check_findings, check_pending, history_lines,
-                          load_items, open_items, resolve, review_item)
+from kblam.review import (JEV_REJECTS, Recorded, ReviewError, audit, check_findings, check_pending,
+                          history_lines, load_items, open_items, resolve, review_item)
 from kblam.review_write import WriteResult
 from kblam.rules import Dependency, dependencies, errors, validate
 from kblam.sources import SourceReader
@@ -262,10 +262,11 @@ def _cmd_put(cfg, args) -> int:
         for verdict in result.check.verdicts:
             item = items.get((verdict.verdict, verdict.existing_id))
             note = ""
-            if item is None and verdict.mode == "reject":
+            if item is None and verdict.mode == "reject" and verdict.verdict in JEV_REJECTS:
                 # The refused put recorded nothing over an item an earlier check, audit or refused put left
                 # open at this ID, so name that item: otherwise the agent sees no R-… to send to the
-                # adjudicator (SPEC §6.4).
+                # adjudicator (SPEC §6.4). A quantity_conflict records no item and no resolution closes
+                # one, so its own describe() line, which names no resolve, stands (§6.3).
                 if open_by_id is None:
                     open_by_id = {i.id: i for i in load_items(cfg) if i.open}
                 earlier = open_by_id.get(review_item(verdict).id)
