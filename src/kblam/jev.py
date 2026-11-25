@@ -361,7 +361,7 @@ class RelationResult:
 @dataclass(frozen=True)
 class RevisionResult:
     new: str
-    noul: float                 # a Noul has no confidence
+    noul: float                 # kblam reads only the noul value
     call: CallInfo
 
 

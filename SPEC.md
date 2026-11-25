@@ -1440,17 +1440,18 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   the rejected one with the reason "superseded by a later item at <first 12 hex digits of the new
   fingerprint>, never adjudicated"; a refused put leaves an open review item with the same ID as it
   stands. kblam rewrites the file whole, under the lock (§7).
-- There is no separate review band below the reject verdicts: on Jev, at each verdict the best
-  calibration point with precision ≥ 0.5 was the reject point itself (§10.6). On Liquid,
-  `restates_and_extends` reaches review only (held-out P 0.83, §10.8).
+- On Jev, there was no separate review band below the reject verdicts: at each verdict the best
+  calibration point with precision ≥ 0.5 was the reject point itself (§10.6). On Liquid, the
+  reject verdicts also chose their reject points at both floors; `restates_and_extends` reaches
+  review only (held-out P 0.83, §10.8).
 - **`low_confidence`** comes from a post-hoc look at the calibration pairs, not from a
   pre-registered held-out result (Appendix B.3). Its cut is `low_confidence_review` in
   `[jev.thresholds]`, and absent means off. The cut is 0.3 since 2026-09-24 (coordinator, on the
   user's delegation of this question), after the first cut, 0.49 (user, 2026-09-22), raised 425
   review items in the calibration-topic migration and none of them led to a merge. On Liquid
-  (2026-11-24), of the pairs where no verdict fires, 37 of 179 have confidence below 0.49 and 17 of
-  those are missed positives; below 0.3 are 10 pairs, 9 missed positives. The coordinator kept the
-  0.3 cut on 2026-11-25. Field monitoring (§10.7) decides whether it stays.
+  (2026-11-24), 37 of the 179 labelled relation pairs have no verdict fired and confidence below
+  0.49; 17 of those are missed positives. Below 0.3 are 10 pairs, 9 missed positives. The
+  coordinator kept the 0.3 cut on 2026-11-25. Field monitoring (§10.7) decides whether it stays.
 - **Numeric paraphrase false reject (known):** "removes about a quarter of the difference" vs
   "leaves about three quarters of it" fired `cannot_both_be_true` at p 0.94 in both runs (TOP-008).
   The user decided (2026-09-22) that contradictions block the write anyway; the author rewrites
@@ -3618,8 +3619,8 @@ both directions against a pool of 461 claims.
 (evidence `derived/low-confidence.md` in the calibration package), not a pre-registered held-out
 result. Below confidence 0.49, 12 of 179 pairs fell in the band and 7 were contradictions,
 duplicates or extensions that the verdicts missed. Below 0.3, 2 pairs fell in it, and both were such
-positives. On Liquid (2026-11-24), of the pairs where no verdict fires, 37 of 179 have confidence
-below 0.49 and 17 of those are missed positives; below 0.3 are 10 pairs, 9 missed positives.
+positives. On Liquid (2026-11-24), 37 of the 179 labelled relation pairs have no verdict fired and
+confidence below 0.49; 17 of those are missed positives; below 0.3 are 10 pairs, 9 missed positives.
 desk-jev-wording A3 weighs the band's false reviews against the positives it catches.
 
 **B.4 The calibration-topic migration** (166 checks, 4077 asked pairs, claims up to 250 words;

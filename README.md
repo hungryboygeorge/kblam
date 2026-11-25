@@ -254,10 +254,10 @@ that way with the others unless someone runs `kblam check`. Such an agent also h
 the rule and the skill that `kblam init` installs under `.claude/`, since only Claude Code loads
 them by itself.
 
-Each `kblam put` sends the claim paragraph and scope of the new finding, and of up to 30 similar
-existing findings, to Liquid d1.2-ultra, a model from Liquid AI, through OpenRouter. The rest of
-each finding is not sent, and the similarity search that chooses them runs locally, with ollama or
-BM25. The check needs an OpenRouter API key with credit, and the section "requirements" above gives
+By default, each `kblam put` sends the claim paragraph and scope of the new finding, and of up to
+30 similar existing findings, to the model `kblam.toml` names (Liquid d1.2-ultra, from Liquid AI,
+for a new KB), through OpenRouter. The rest of each finding is not sent, and the similarity search
+that chooses them runs locally, with ollama or BM25. The check needs an OpenRouter API key with credit, and the section "requirements" above gives
 its cost. Whether to send claim text to that service and pay for it is your user's decision;
 OpenRouter describes what it keeps on its
 [privacy and logging page](https://openrouter.ai/docs/features/privacy-and-logging), and Liquid

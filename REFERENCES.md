@@ -84,7 +84,10 @@ pages are cited by URL; there is no local mirror.
 - [Your data](https://docs.liquid.ai/api/guides/your-data): how Liquid uses and retains request content
 
 A machine that points `[jev] endpoint` at `https://api.liquid.ai/decisions` must also change the
-project's `[jev] model` to `d1.2-ultra`; the machine-config layer does not override the model.
+project's `[jev] model` to `d1.2-ultra`, and `[jev] expected_served_model` and
+`[jev.thresholds] served_model` to the snapshot that endpoint serves; the thresholds apply only if
+that snapshot is the one they were measured on. The machine-config layer does not override the
+model.
 
 ## OpenRouter documentation
 
