@@ -1449,10 +1449,11 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   appends a new open line. A review item raised over an open rejected item with the same ID closes
   the rejected one with the reason "superseded by a later item at <first 12 hex digits of the new
   fingerprint>, never adjudicated"; a refused put leaves an open review item with the same ID as it
-  stands, and prints that item's line with its ID followed by "; it was raised by an earlier check
-  or audit, and the refused put leaves it open". A put refused again over an open rejected item
-  with the same ID leaves it open and prints its line followed by "; it was recorded by an earlier
-  refused put and is still open". kblam rewrites the file whole, under the lock (§7).
+  stands, and prints, for a verdict a resolution can close, that item's line with its ID followed by
+  "; it was raised by an earlier check or audit, and the refused put leaves it open". A put refused
+  again over an open rejected item with the same ID leaves it open and prints its line followed by
+  "; it was recorded by an earlier refused put and is still open". kblam rewrites the file whole,
+  under the lock (§7).
 - On Jev, there was no separate review band below the reject verdicts: at each verdict the best
   calibration point with precision ≥ 0.5 was the reject point itself (§10.6). On Liquid, the
   reject verdicts also chose their reject points at both floors; `restates_and_extends` reaches

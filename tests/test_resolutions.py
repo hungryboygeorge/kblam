@@ -19,7 +19,7 @@ import pytest
 
 from kblam import cli, jev_prompts, resolutions
 from kblam.config import RESOLUTIONS_NAME, load_config
-from kblam.finding import fingerprint_v1, parse_finding
+from kblam.finding import fingerprint, fingerprint_v1, parse_finding
 from kblam.jev import PairCache, Side
 from kblam.review import REVIEW_NAME, ReviewItem, item_id_of, load_items, save_items
 from kblam.store import edit_finding
@@ -628,9 +628,52 @@ def test_reaffirm_refuses_a_rejected_item_recorded_without_state_hashes(jkb, cap
     assert capsys.readouterr().err == (
         f"kblam resolve: {item.id} is a rejected item recorded by an older kblam, without the state hashes a "
         f"resolution needs; the put was refused, so there is nothing to reaffirm. Run kblam put {shown} again: "
-        f"a put that is still refused records the state hashes. Then, if the two findings state different "
-        f"facts, run kblam resolve {item.id} --distinct REASON\n")
+        f"a put that is still refused prints the item to resolve, and a put that goes in closes {item.id}\n")
     assert snapshot(jkb) == before and open_ids(jkb) == [item.id]  # the refusal wrote nothing
+
+
+def test_an_older_rejected_items_refusal_survives_a_model_upgrade(jkb, capsys, monkeypatch):
+    """B1: a model upgrade changes the pair cache's key, so the same state hashes can get a new answer and the
+    re-put can record a new item at a new ID; the refusal must not name a resolve of the old item, and the
+    steps it prints work (D49)."""
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
+    staged = stage(jkb, "F-0002", "drift", N)
+    assert run(jkb, "put", str(staged)) == 4
+    item, = load_items(jkb.cfg)
+    strip_states(jkb)  # an item written before M6.10, whose staged copy still matches it
+
+    # the upgrade: the served model moves, so the pair cache's key does and the same states get a new answer
+    text = (jkb.root / "kblam.toml").read_text(encoding="utf-8")
+    (jkb.root / "kblam.toml").write_text(
+        text.replace("liquid/d1.2-ultra-20261116", "liquid/d1.2-ultra-20261201"), encoding="utf-8")
+    jkb.fake.served = "liquid/d1.2-ultra-20261201"
+    jkb.fake.relations[(E1, N)] = ("cannot_both_be_true", 0.93, 0.91)
+
+    shown = staged.relative_to(jkb.root).as_posix()
+    capsys.readouterr()
+    assert run(jkb, "resolve", item.id, "--reaffirm") == 1
+    err = capsys.readouterr().err
+    assert err == (
+        f"kblam resolve: {item.id} is a rejected item recorded by an older kblam, without the state hashes a "
+        f"resolution needs; the put was refused, so there is nothing to reaffirm. Run kblam put {shown} again: "
+        f"a put that is still refused prints the item to resolve, and a put that goes in closes {item.id}\n")
+    assert f"resolve {item.id} --distinct" not in err
+
+    # D49: the printed put records a new item at a new ID and leaves the old one open
+    monkeypatch.chdir(jkb.root)
+    capsys.readouterr()
+    assert run(jkb, "put", shown) == 4
+    out = capsys.readouterr().out
+    open_now = open_ids(jkb)
+    assert len(open_now) == 2 and item.id in open_now
+    new_id, = set(open_now) - {item.id}
+    assert new_id in out
+
+    # a resolution on the pair's sides closes the new item and the old one, and the printed put then goes in
+    assert run(jkb, "resolve", new_id, "--distinct", REASON) == 0
+    assert open_ids(jkb) == []
+    assert run(jkb, "put", shown) == 0
 
 
 def test_an_older_rejected_items_reaffirm_refusal_names_steps_that_work(jkb, capsys, monkeypatch):
@@ -759,7 +802,9 @@ def test_an_older_rejected_items_refusal_with_a_v1_staged_copy(jkb, capsys, monk
     raised, = open_ids(jkb)
     assert raised != item.id and raised in capsys.readouterr().out
     closed = next(i for i in load_items(jkb.cfg) if i.id == item.id)
-    assert (closed.status, closed.close_reason) == ("closed", "the staged finding changed")
+    prefix = fingerprint(staged_finding, jkb.cfg.scope_separator)[:12]
+    assert (closed.status, closed.close_reason) == (
+        "closed", f"superseded by a later item at {prefix}, never adjudicated")
 
     assert run(jkb, "resolve", raised, "--distinct", REASON) == 0
     assert run(jkb, "put", shown) == 0

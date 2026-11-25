@@ -383,7 +383,8 @@ def record_rejected(cfg: Config, check: CheckResult) -> list[ReviewItem]:
     for item in items:
         if (item.open and item.kind == "rejected" and item.new_id == check.finding_id
                 and item.new_fp != check.fingerprint):
-            item.close("the staged finding changed")
+            item.close(f"superseded by a later item at {check.fingerprint[:12]}, never adjudicated"
+                       if is_v1_fingerprint(item.new_fp) else "the staged finding changed")
             closed.append(item)
     if reopened or closed or stamped:
         save_items(cfg, items)
@@ -522,13 +523,6 @@ def _staged_finding_at(cfg: Config, path: Path) -> Finding | None:
     return finding if finding.ok else None
 
 
-def _staged_fingerprint(cfg: Config, path: Path) -> str | None:
-    """The fingerprint of the staged file at `path`, computed as an item's `new_fp` is (SPEC §5.1), or
-    None when the file cannot be read or parsed."""
-    finding = _staged_finding_at(cfg, path)
-    return fingerprint(finding, cfg.scope_separator) if finding is not None else None
-
-
 def _staged_matches(cfg: Config, path: Path, recorded: str) -> bool:
     """Whether the staged file at `path` is the version recorded in an item's `new_fp`. The fingerprint is
     computed in that value's format, so a staged copy recorded before fingerprint v2 still matches (SPEC §5.1)."""
@@ -595,15 +589,6 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
                     if path is not None:
                         staged = _staged_finding(cfg, item.new_id)
                         if _staged_matches(cfg, path, item.new_fp):
-                            existing_unchanged = (item.existing_id is not None
-                                                  and fps.get(item.existing_id) == item.existing_fp)
-                            if not is_v1_fingerprint(item.new_fp) and existing_unchanged:
-                                raise ReviewError(
-                                    f"{item_id} is a rejected item recorded by an older kblam, without the state "
-                                    f"hashes a resolution needs; the put was refused, so there is nothing to "
-                                    f"reaffirm. Run kblam put {staged} again: a put that is still refused records "
-                                    f"the state hashes. Then, if the two findings state different facts, run kblam "
-                                    f"resolve {item_id} --distinct REASON") from None
                             raise ReviewError(
                                 f"{item_id} is a rejected item recorded by an older kblam, without the state hashes "
                                 f"a resolution needs; the put was refused, so there is nothing to reaffirm. Run "

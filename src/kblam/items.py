@@ -155,7 +155,7 @@ def _percent(part: int, whole: int) -> str:
 
 def stats_lines(rows: list[VerdictStats]) -> list[str]:
     lines = ["kblam items --stats: closed items per verdict; distinct means closed with kblam resolve --distinct "
-             "or --reaffirm, a false alarm (SPEC §10.7)"]
+             "or --reaffirm, a false alarm"]
     for row in rows:
         counts = (f"rejected items {row.rejected_closed} closed ({row.rejected_distinct} distinct, "
                   f"{row.rejected_closed - row.rejected_distinct} otherwise), review items {row.review_closed} "
