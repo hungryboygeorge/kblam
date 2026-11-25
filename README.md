@@ -134,14 +134,15 @@ and the finding is replaced in place. SPEC.md §4 and the installed skill descri
 | `kblam check --pending` | Retry the findings Jev could not answer for. |
 | `kblam audit` | Ask every candidate pair and question that has no cached answer. |
 | `kblam resolve <R-id> --distinct "<reason>"` | Close a review or rejected item that Jev misread, and record why in the committed `kblam.resolutions.jsonl`. |
-| `kblam items [--reworded] [--stats]` | List the open items; `--reworded` lists rejected items whose finding later went in changed, and `--stats` counts how each verdict's items closed. |
+| `kblam resolve <R-id> --reaffirm` | Record a re-raised pair's earlier distinct reason again at the findings' current versions. |
+| `kblam items [--reworded] [--stats]` | List the open items, showing a re-raised pair's earlier distinct reason; `--reworded` lists rejected items whose finding later went in changed, and `--stats` counts how each verdict's items closed. |
 | `kblam rm <id> --merged-into <target>` | Remove a finding after a merge moved everything it stated into another. Refused while a review record that is not retired links the finding. |
 | `kblam renumber <path>` | Give a new ID to one of two findings that share one after two clones' work is merged. Refused while a review record that is not retired links that finding. |
 | `kblam ack <dependent> <target>` | After re-reading a rewritten finding, record that a finding depending on it still holds. |
 | `kblam deps <id>` | List a finding's dependencies and dependents, marking stale ones. |
-| `kblam challenge new\|edit\|pin\|show\|uses` | Stage a source challenge or a copy of an open one, pin its source's version, print it, or list the finding excerpts a confirmed one affects (see Review records below). |
+| `kblam challenge new\|edit\|pin\|show\|uses` | Stage a source challenge (on an earlier commit with `--rev`) or a copy of an open one, pin its source's version, print it, or list the finding excerpts a confirmed one affects (see Review records below). |
 | `kblam task new\|edit\|show` | Stage a claim task on a finding or a copy of an open one, or print it. |
-| `kblam use review <challenge> <id> <excerpt-ordinal>` | Stage a checked use of a finding excerpt that a confirmed challenge affects. |
+| `kblam use review <challenge> <id> <excerpt-ordinal>` or `kblam use review-all <challenge>` | Stage a checked use of a finding excerpt that a confirmed challenge affects; `review-all` stages one for each affected excerpt that no use covers, names or has staged yet. |
 | `kblam review decide\|rebind\|list\|index` | Record a decision that changes a record's status, bind a task or use again to an edited finding, list the records, or regenerate `research-review/INDEX.md`. |
 | `kblam recheck [<id> ...]` | Run findings' `check:` commands, each only once it is approved on this machine: the agent running it approves each new or changed command with `kblam recheck <id> --approve <digest>`, unless `recheck_person_approval = true` leaves that to a person at a terminal; `--list` shows which are approved. |
 | `kblam upgrade` | Move a knowledge base and this machine's state from an older kblam to the current formats (see below). |
@@ -169,13 +170,20 @@ warns that recalibration is needed. Quantity conflicts still reject, because cod
 An open review item, or an unchecked item left when Jev could not be reached, makes
 `kblam validate` fail until the item is closed, and the pre-commit hook refuses commits that
 change `findings/`, `research-review/` or `kblam.resolutions.jsonl` meanwhile; other commits go
-through. A review item closes when either of its findings is rewritten (the `put` re-checks the pair
-and raises a new item if a verdict still fires), or when `kblam resolve ... --distinct` records that
-Jev misread it. Resolutions are committed, in `kblam.resolutions.jsonl`, so every clone keeps them,
-and git merges that file line by line. An unchecked item closes when `kblam check --pending` gets an
-answer. This means that without an OpenRouter key every `put` succeeds but leaves an unchecked item,
-and commits to the knowledge base are refused. To run without Jev on purpose, delete the
-`[jev.thresholds]` table from `kblam.toml`. kblam then compares only numeric quantities and says so.
+through. A `restates_and_extends` item is not raised when either finding lists the other in
+`depends_on`, or when the finding it would restate is `reported` and the new one is not; the put
+prints a `not raised:` line instead. A review item closes when either of its findings is rewritten
+(the `put` re-checks the pair and raises a new item if a verdict still fires), when a restates
+item's pair gains a `depends_on` link and the next put or a check naming either finding sees the
+rule holds, or when `kblam resolve ... --distinct` records that Jev misread it. An item raised again
+on a pair resolved distinct before shows the earlier reason and each changed claim then and now;
+when that reason still holds, `kblam resolve ... --reaffirm` records it again at the findings'
+current versions. Resolutions are committed, in `kblam.resolutions.jsonl`, so every clone keeps
+them, and git merges that file line by line. An unchecked item closes when `kblam check --pending`
+gets an answer. This means that without an OpenRouter key every `put` succeeds but leaves an
+unchecked item, and commits to the knowledge base are refused. To run without Jev on purpose, delete
+the `[jev.thresholds]` table from `kblam.toml`. kblam then compares only numeric quantities and says
+so.
 
 ### Changes that arrive from outside kblam
 
@@ -353,8 +361,12 @@ hooks deny writing or removing a record under `research-review/`. Commit the rec
 
 Challenge a source when one of its assertions is contradicted, unsupported or carried over from
 another model, product or version without justification:
-`kblam challenge new <source-path> --lines A-B --by NAME`. Task a claim that needs a fresh
-measurement or an independent check:
+`kblam challenge new <source-path> --lines A-B --by NAME`. When the text is in an earlier or
+upstream commit but the working file has since been rewritten or deleted, add `--rev COMMIT` (a
+hash, branch, tag or `HEAD~N`): the lines are read from that commit's blob and the challenge is
+pinned to it, and the working file may differ or be missing. A CRLF checkout of an LF commit needs
+no snapshot: it differs only in line endings, so it pins automatically, while `--snapshot` holds
+the exact bytes. Task a claim that needs a fresh measurement or an independent check:
 `kblam task new <id> --kind replication|confirmation --by NAME --proponent NAME`, where the
 proponent is whoever stands behind the claim. `kblam challenge edit` and `kblam task edit` stage a
 copy of an open record, and `show` prints one. Once a challenge is confirmed,
@@ -362,7 +374,12 @@ copy of an open record, and `show` prints one. Once a challenge is confirmed,
 fixes it: edit the finding, or, where the excerpt draws only on the material the challenge leaves
 usable, stage a use with
 `kblam use review <challenge-id> <id> <excerpt-ordinal> --by NAME --proponent NAME`, the proponent
-being the finding's author.
+being the finding's author. Where several excerpts need a use,
+`kblam use review-all <challenge-id> --by NAME --proponent NAME` stages one for each excerpt no use
+covers, names or has staged yet; `--finding F-NNNN` limits it to one finding, for findings with
+different authors. A rejected or stale challenge cannot be confirmed directly: reopen it first
+(`kblam review decide <challenge-id> --status open ...`), then confirm it, or decide no use is
+needed.
 
 A record's status changes only through
 `kblam review decide <record-id> --status S --by NAME --reason TEXT --expect D`, where D is the
@@ -374,6 +391,12 @@ ID of each record you file to the librarian, or to the coordinator if there is n
 `kblam review rebind` binds a task or use again to a finding that was edited since, once a reviewer
 has rechecked it (on a decided record whose status it keeps, the same independence applies), and
 `kblam review list --open` lists the open records.
+
+A challenge's basis entry whose provenance is `computed` also records the `script` and the input
+files (each with its path and sha256) that produced the output it cites; `kblam challenge show`
+prints each with its state, and `kblam validate` reports one that changed while the record is open
+or effective. A decision's `--evidence` never takes `computed`: give the cited output file's own
+provenance.
 
 `kblam validate` and the pre-commit hook fail on errors of K13 (record integrity), K14 (a finding
 excerpt that quotes a confirmed challenge's assertion, unless an approved use that is still current

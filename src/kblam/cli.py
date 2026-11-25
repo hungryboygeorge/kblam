@@ -493,7 +493,8 @@ def _add_expect(parser) -> None:
 
 def _add_evidence(parser) -> None:
     parser.add_argument("--evidence", action="append", default=[], metavar="PROVENANCE:PATH:LOCATOR",
-                        help="a file cited by the decision, split at its first two colons; repeatable")
+                        help="a file cited by the decision, split at its first two colons; repeatable; provenance "
+                             "computed is refused, so give the cited output file's own provenance")
 
 
 def _print_checks(cfg, command: str, recorded: list[Recorded]) -> bool:
@@ -1091,7 +1092,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("id")
     p.set_defaults(func=_cmd_edit)
     p = sub.add_parser("put", help="validate and move a staged finding into findings/, or a staged review "
-                                   "record (source-challenge, claim-task or checked-use) into the review root")
+                                   "record (source-challenge, claim-task or checked-use) into the review root; a "
+                                   "computed basis entry's null script and input hashes are filled from the working "
+                                   "files, and a hash that does not match refuses the put; a restates verdict the "
+                                   "pair's depends_on link or a reported finding rules out prints 'not raised'")
     p.add_argument("file")
     p.set_defaults(func=_cmd_put)
     p = sub.add_parser("ack", help="after re-reading the target, record its current fingerprint in the "
@@ -1103,12 +1107,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("id")
     p.set_defaults(func=_cmd_deps)
     p = sub.add_parser("check", help="Jev check of the given findings, or of every finding not yet checked at its "
-                                     "current fingerprint; findings stay in place, verdicts become review items")
+                                     "current fingerprint; findings stay in place, verdicts become review items, and "
+                                     "a restates verdict the pair's depends_on link or a reported finding rules out "
+                                     "is printed as 'not raised' and logged as not_raised")
     p.add_argument("ids", nargs="*", metavar="F-NNNN")
     p.add_argument("--pending", action="store_true", help="retry the findings with open unchecked items")
     p.set_defaults(func=_cmd_check)
     p = sub.add_parser("audit", help="ask every candidate pair and revision question with no cached answer "
-                                     "for the current state hashes, model and prompt ids")
+                                     "for the current state hashes, model and prompt ids; a restates verdict the "
+                                     "pair's depends_on link or a reported finding rules out is printed as "
+                                     "'not raised'")
     p.set_defaults(func=_cmd_audit)
     p = sub.add_parser("resolve", help="close a review or rejected item that Jev misread, recording why in "
                                        "kblam.resolutions.jsonl (an adjudicator's command)")
@@ -1118,8 +1126,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "claim or scope changes; give this or --reaffirm")
     p.add_argument("--reaffirm", action="store_true",
                    help="re-record the pair's earlier distinct resolution at the findings' current versions, "
-                        "quoting its reason; for an item Jev raised again after a claim or scope edit that leaves "
-                        "the two facts distinct")
+                        "quoting its reason; for an open review item, of any verdict except a quantity_conflict, "
+                        "that Jev raised again after a claim or scope edit that leaves the two facts distinct; a "
+                        "revision or rejected item, or a pair never resolved distinct, is refused with the step "
+                        "that works")
     p.set_defaults(func=_cmd_resolve)
     p = sub.add_parser("rm", help="remove a finding after a merge moved everything it stated into another one "
                                   "(an adjudicator's command); the reason goes in the commit message")
@@ -1131,7 +1141,9 @@ def build_parser() -> argparse.ArgumentParser:
                                         "of two clones is merged), re-keying the depends_on entries that mean it")
     p.add_argument("path", help="the finding file under the KB root to renumber")
     p.set_defaults(func=_cmd_renumber)
-    p = sub.add_parser("items", help="list the open review, rejected and unchecked items in .kblam/review.jsonl")
+    p = sub.add_parser("items", help="list the open review, rejected and unchecked items in .kblam/review.jsonl, "
+                                     "with a re-raised pair's earlier distinct resolution and each changed claim "
+                                     "then and now")
     p.add_argument("--reworded", action="store_true",
                    help="instead, list the rejected items whose finding went in later at another fingerprint while "
                         "the other side stayed as it was: a correction, or rewording to pass the check")
@@ -1183,22 +1195,24 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--rev", type=_rev, metavar="COMMIT",
                    help="read the lines from the file as committed at COMMIT (a hash, branch, tag or HEAD~N in "
                         "the file's own repository) and pin the challenge to that version; the working file may "
-                        "differ or be missing")
+                        "differ or be missing; a working directory at the path is refused, and a path absent at "
+                        "COMMIT names the git log command that lists the commits that changed it")
     _add_by(s)
     s.set_defaults(func=_cmd_challenge_new, command_name="challenge new")
     s = ch.add_parser("edit", help="stage a copy of an open challenge for rewriting and print its path")
     s.add_argument("id", metavar="source-challenge-NNNN")
     s.set_defaults(func=_cmd_challenge_edit, command_name="challenge edit")
     s = ch.add_parser("pin", help="pin an open challenge's source to its owner's HEAD commit, or to a "
-                                  "snapshot whose bytes hash to it")
+                                  "snapshot whose bytes hash to it; a text file matches line endings aside, so a "
+                                  "CRLF checkout pins automatically, while a snapshot is exact")
     s.add_argument("id", metavar="source-challenge-NNNN")
     _add_expect(s)
     s.add_argument("--snapshot", metavar="PATH",
                    help="a project-owned copy of the source's bytes, outside every source repository")
     s.set_defaults(func=_cmd_challenge_pin, command_name="challenge pin")
     s = ch.add_parser("show", help="print a challenge: subject digest, source version and state, the "
-                                   "assertion, the basis, the usable remainder, the limits, its findings "
-                                   "and its decisions")
+                                   "assertion, the basis (a computed entry with its script and inputs and their "
+                                   "states), the usable remainder, the limits, its findings and its decisions")
     s.add_argument("id", metavar="source-challenge-NNNN")
     s.set_defaults(func=_cmd_challenge_show, command_name="challenge show")
     s = ch.add_parser("uses", help="print every finding excerpt K14 relates to a confirmed challenge, and "
@@ -1229,7 +1243,8 @@ def build_parser() -> argparse.ArgumentParser:
                                    "use covers yet")
     us = p.add_subparsers(dest="use_command", required=True, metavar="COMMAND")
     s = us.add_parser("review", help="stage a use of an affected excerpt of an installed finding and print "
-                                     "the staged path")
+                                     "the staged path; a rejected or stale challenge is refused with the reopen "
+                                     "and then the confirmation step")
     s.add_argument("challenge", metavar="source-challenge-NNNN")
     s.add_argument("finding", metavar="F-NNNN")
     s.add_argument("ordinal", type=int, metavar="ORDINAL",
@@ -1239,7 +1254,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=_cmd_use_review, command_name="use review")
     s = us.add_parser("review-all", help="stage a use for every excerpt of an installed finding that a "
                                          "confirmed challenge affects and no use covers or names yet, and "
-                                         "print each staged path")
+                                         "print each staged path; every pair is checked before anything is "
+                                         "written, and range, evidence and prose rows print as one warning count")
     s.add_argument("challenge", metavar="source-challenge-NNNN")
     s.add_argument("--finding", action="append", default=[], metavar="F-NNNN",
                    help="only this finding's excerpts (repeat for several); use it when the affected "

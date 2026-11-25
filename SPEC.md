@@ -17,7 +17,8 @@ resolves every finding of a review of draft 1, on the user's instruction to fix 
 (2026-09-25); Appendix A records the decisions that review needed and the reason for each. M6.10
 (§12), the changes that review called for, is built (2026-09-28), except `kblam calibrate`. M6.11
 (§12), source challenges, claim tasks and checked uses, is built (2026-10-04) except as its Status
-says. Behaviour that is specified here but not built yet is marked "(not yet built)" where it is
+says. The first field-friction fixes of M6.12 (§12), Release 1, are built (2026-11-25).
+Behaviour that is specified here but not built yet is marked "(not yet built)" where it is
 described. Everything else describes kblam as built, and each milestone's "Status" line says what
 is implemented.
 
@@ -3366,6 +3367,36 @@ sections above, it points there.
        deleted or renamed record is reported.
     7. Existing KBs upgrade with no silent recategorisation, no loss of Jev state and no
        `tree.hash` advanced over an unvalidated change.
+- **M6.12.** Field-friction fixes from the pilot's evaluation after M6.11 (user, 2026-10-27).
+  *Status: Release 1 built (2026-11-25); later M6.12 units are not yet built.* Each built change
+  is described where it belongs and has tests.
+  - *Line endings* (F10): a recorded digest matches its file when the two differ only in CRLF/LF
+    line endings, for text files, so a CRLF checkout auto-pins to its LF blob and no byte
+    snapshot is needed; snapshots stay exact (§5.2.2, §5.2.5).
+  - *Restates items* (F2, F3): a `restates_and_extends` verdict is not raised for a pair either
+    finding links by `depends_on`, or against a `reported` finding when the new one is not
+    reported; the put prints a "not raised:" line, `checks.jsonl` records `not_raised`, and a
+    later put or a check naming either finding closes an open item the rule now covers. An item
+    raised again on a pair resolved distinct before prints the earlier reason and, per changed
+    side, the claim then and now. `.kblam/review.jsonl` keeps every closed line (a log, with one
+    open line per ID) (§6.4).
+  - *One-step reaffirm* (F4): `kblam resolve <item> --reaffirm` re-records a re-raised pair's
+    earlier distinct reason at the findings' current state hashes, carrying the first date, with
+    no retyping and no new ledger key. Revision items, rejected items, `quantity_conflict` items
+    and pairs never resolved distinct are refused with a step that works; a refused put or an
+    open `quantity_conflict` names only a step that can close it (§6.4, §7).
+  - *Earlier-commit challenges* (F11): `kblam challenge new <path> --lines A-B --rev COMMIT`
+    captures the assertion from that commit's blob and pins the record to it; the working file
+    may differ or be missing (§5.2.2, §5.2.5).
+  - *Bulk uses* (F12): `kblam use review-all source-challenge-NNNN --by NAME --proponent NAME
+    [--finding F-…]` stages a checked use for every affected excerpt that no current use covers,
+    no installed open use names and no staged file names (§5.2.5).
+  - *Computed basis* (F19): a basis entry's provenance `computed` records the `script` and the
+    non-empty `inputs` (`{path, sha256}` each) that produced the cited output. It is primary
+    support by default and is never decision evidence; `put` fills or verifies the nested hashes
+    and `challenge show` prints each with its state (§5.2.2–§5.2.5, §9).
+  - *Decision model:* the default is `liquid/d1.2-ultra` (`liquid/d1.2-ultra-20261116`), with the
+    thresholds re-fit on the calibration set (§10.8).
 - **M7. Deferred (user, 2026-09-24).** kblam MCP server and a writing librarian with no
   Bash/Write/Edit tools (§8.1). The MCP `put` goes through the same edit-base guard and lock as the
   CLI (M2). Nothing before or in M8 depends on it: the librarian deployed now (§8.1) uses the CLI.

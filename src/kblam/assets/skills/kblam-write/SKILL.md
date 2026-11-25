@@ -133,15 +133,25 @@ printed output of a deterministic script run on hashed inputs), `inferred` and `
 script's printed statistic on hashed captures is `computed`, whatever label a finding built on it
 would carry. Its entry's `path` is the output file the `locator` quotes, and it also names `script`
 (`path` and `sha256`) and `inputs` (a list of `path` and `sha256`, at least one): write the paths,
-leave each `sha256` null, and `put` fills it from the working file. The script and inputs must lie
+leave each `sha256` null, and `put` fills it from the working file; a hash you do give is checked
+against the file, and a wrong one refuses the put with nothing written. Those two keys belong only
+to a `computed` entry; any other entry that has them is an error. `kblam challenge show` prints the
+entry, then the `script` and each input with its state. The script and inputs must lie
 outside the knowledge base, the review root, `.kblam/` and the history folders, and keep the bytes
-they were run with. Decision `--evidence` never takes `computed`: give it the cited file's own
-provenance (`observed` for an output you read).
+they were run with; one that is missing or lies under a protected root is an error at every status.
+Decision `--evidence` never takes `computed` (it is refused with that step):
+give it the cited file's own provenance (`observed` for an output you read).
 
 When the text you challenge is in an earlier or upstream commit but the working file has since been
 rewritten or deleted, add `--rev COMMIT` (a hash, branch, tag or `HEAD~N`): lines A-B are then read
-from the file as committed at COMMIT, and the record is pinned to that commit's blob. A finding that
-quotes the newer working text relates to such a challenge only as another version (K14).
+from the file as committed at COMMIT, and the record is pinned to that commit's blob; the working
+file may differ or be missing. A working directory at that path is refused, since a challenge at
+that path could never be installed. A path absent at that commit, or a rev that names no commit,
+names `git -C <repo> log --oneline --all -- <path>`: run it to find the commit that does. A path
+that is not a file there says to challenge the file that holds the assertion, or, if no file holds
+it now, leave it as it is; a path in no worktree says to challenge the working file without
+`--rev`, or, with no working file, leave it as it is. A finding that quotes the newer working text
+relates to such a challenge only as another version (K14).
 
 An independent reviewer reads the record, fixes the source version and decides - in that order,
 because pinning changes the subject digest that `--expect D` takes:
@@ -156,12 +166,14 @@ kblam review decide source-challenge-0001 --status confirmed --by NAME --reason 
 Each `show` prints the digest for the next command's `--expect D`, or at least its first 12 hex
 digits; a command refuses with "source-challenge-0001 changed since you inspected it; show it again"
 when the record changed since. Pin only what is still provisional: a challenge on a source whose
-committed bytes are the working ones, line endings aside, or one made with `--rev`, is pinned
-already and `pin` refuses it ("a pin is never replaced"), while a successful pin changes the digest,
+committed bytes are the working ones, line endings aside for a text file, or one made with `--rev`,
+is pinned already and `pin` refuses it ("a pin is never replaced"), while a successful pin changes
+the digest,
 so `show` again before deciding. A dirty working file is pinned by committing the exact bytes it
-holds, or with `--snapshot PATH`, a project-owned copy of those bytes. A CRLF checkout of an LF
-commit (`core.autocrlf`) needs neither: it differs from the commit only in line endings, so it is
-pinned to the commit. "only an open challenge can be pinned".
+holds, or with `--snapshot PATH`, a project-owned copy of those bytes; a snapshot is exact, so a CRLF
+copy of an LF file does not match it. A CRLF checkout of an LF commit (`core.autocrlf`) needs
+neither: it differs from the commit only in line endings, so it is pinned to the commit. "only an
+open challenge can be pinned".
 
 **What a confirmation needs.** The source must be available and pinned, every `basis` entry must be
 available, and at least one must be primary support: a provenance in `[review] primary_provenance`
@@ -190,11 +202,17 @@ false interpretation into a fact. A reviewer other than the proponent approves i
 `kblam review decide checked-use-0001 --status approved --by NAME --reason TEXT --expect D`.
 When several excerpts need a use,
 `kblam use review-all source-challenge-0001 --by NAME --proponent NAME` stages one for each excerpt
-no use covers, names or has staged yet. One run gives every staged use the same proponent, so where
-the findings have different authors, run it once per author with `--finding F-0012` (repeatable).
-Each staged use still needs its own honest `disposition` and `reason`, its put and its approval;
-where a finding relies on the challenged reading, edit the finding instead and delete its staged
-use.
+no use covers, names or has staged yet. It checks every pair before writing anything, so one that
+fails refuses the whole run; a write that fails part-way says how many were staged, and the rerun
+stages the rest. A line tag whose range only overlaps the assertion, and a mere mention in evidence
+or prose, print as one warning count and need no use. One run gives every staged use the same
+proponent, so where the findings have different authors, run it once per author with
+`--finding F-0012` (repeatable). Each staged use still needs its own honest `disposition` and
+`reason`, its put and its approval; where a finding relies on the challenged reading, edit the
+finding instead and delete its staged use. A rejected or stale challenge cannot be confirmed
+directly: the refusal names the reopen
+(`kblam review decide source-challenge-0001 --status open --by NAME --reason TEXT --expect D`) and
+then the confirmation; otherwise no use is needed.
 
 Approving is refused unless the use is current once approved: its challenge confirmed with an
 available source, its finding's fingerprint and bytes the bound ones, and the excerpt at its ordinal
@@ -237,12 +255,12 @@ the excerpt stays a K14 error until a use is reviewed or rebound, or the excerpt
 |---|---|---|
 | K13 | a file under `{{review_root}}/` that is not a record or the generated `INDEX.md` ("`{{review_root}}/` holds only source-challenge, claim-task and checked-use records in their kind's folder"), or a record or `INDEX.md` that is a symlink | remove the stray file, or replace the link with the file itself |
 | K13 | "INDEX.md is missing; run kblam review index", or "INDEX.md differs from the generated review index", because a hand edit or a new record left it behind | `kblam review index` |
-| K13 | a schema error: an unknown or missing key, a wrong type, a bad path or hash, a blank required field, an assertion that no longer matches its source | the diagnostic names the field or the file: fix the staged record and put it again; where the line for an installed record ends with a step (restore it from git, or leave it and tell the user), do that instead |
+| K13 | a schema error: an unknown or missing key, a wrong type, a bad path or hash, a blank required field, a provenance outside `[review] provenance`, `computed` decision evidence, an assertion that no longer matches its source | the diagnostic names the field or the file: fix the staged record and put it again; where the line for an installed record ends with a step (restore it from git, or leave it and tell the user), do that instead |
 | K13 | an ID claimed by two files, or a record whose `id` differs from its file name | do what the line says: the restore from git (`git restore --source=HEAD --staged --worktree <path>`) where it names one, unless a kblam put or decision was made to the record since git's last commit, which the restore would undo (then leave it and tell the user); otherwise leave the files as they are and tell the user |
 | K13 | a registered record missing from `{{review_root}}/`: `records are never deleted or renamed` | do what the line says: `git restore --source=HEAD --staged --worktree <path>` where git's last commit holds a copy of the record, and leave it and tell the user where it does not |
 | K13 | a decided record was changed by hand: the last decision's `bind` no longer matches the record's subject digest | restore the record from git; a decided record cannot be edited |
 | K13 | `the source changed since kblam challenge new; run it again`: the staged record's source no longer holds the bytes `challenge new` captured | start that record again against the bytes you now mean to challenge (`kblam challenge new`) |
-| K13 | a source, basis or decision-evidence reference of an installed record is stale or unavailable: "the source changed since source-challenge-0001 was written", "the working file <path> is missing", "the pinned version is not present" | a warning while the record is open and an error once it is effective: restore the file the reference reads to the bytes the record was written against ("restore <path> to the bytes source-challenge-0001 was written against", "restore it" where the line already names it, "restore the pinned bytes of <path>"), or retire the record and file a new one |
+| K13 | a source, basis or decision-evidence reference of an installed record is stale or unavailable: "the source changed since source-challenge-0001 was written", "the working file <path> is missing", "the pinned version is not present" | a warning while the record is open and an error once it is effective: restore the file the reference reads to the bytes the record was written against ("restore <path> to the bytes source-challenge-0001 was written against", "restore it" where the line already names it, "restore the pinned bytes of <path>"), or retire the record and file a new one. For a reference that reads a working file, a text file matches line endings aside, so a CRLF checkout of the recorded bytes needs no restore; a snapshot is exact |
 | K13 | a decision the transition table refuses, or one that is not independent: `a closing decision needs someone else` | `--by` must differ from a challenge's `creator`, a task's `creator` and `proponent`, or a use's `proponent` |
 | K14 | `source-challenge-0001 challenges this quoted assertion at` ...: the excerpt quotes an assertion a confirmed challenge covers | edit the finding, or have its use reviewed (`kblam use review source-challenge-0001 F-0012 2 --by NAME --proponent NAME`); where an open use for that excerpt exists, the line names its approval instead (`kblam review decide checked-use-0001 --status approved --by NAME --reason TEXT --expect D`) |
 | K14 | the excerpt quotes the assertion text of another version: `was judged on` one version `and this excerpt quotes its assertion text from another version of that file` | challenge that version too (`kblam challenge new`), or have this use reviewed |
@@ -305,18 +323,23 @@ item is open:
   other in `depends_on` (a premise you build on), nor against a reported finding when yours is not
   reported, since nothing may build on one. Naming the other finding in the text is not a link, and
   `same_fact`, `cannot_both_be_true` and `quantity_conflict` still apply, so list a premise only
-  because you build on it, not to get past a check. A "not raised:" line needs no action. A
+  because you build on it, not to get past a check. A "not raised:" line needs no action; when it
+  closes an item, it says "It closed R-…, which an earlier check raised." A
   `depends_on` link on either finding, to a premise you really build on, closes an open
-  `restates_and_extends` item on the pair at the next put or check of either finding.
+  `restates_and_extends` item on the pair at the next put or a check that names either finding.
 - `low_confidence`: the decision model could not place the pair; read both findings.
 - Reject verdicts that `kblam check`, `kblam audit` or the Stop hook find on findings already in
   `{{kb_root}}/`.
 
 Changing either finding's claim, label, scope, quantities or evidence closes the item (the put
 re-checks the pair and raises a new item if a verdict still fires). `kblam items` lists the open
-items. The coordinator, or the librarian if one is deployed, decides each item, never the author
+items. `.kblam/review.jsonl` is a log: it keeps every closed line, with at most one open line per
+ID, so a line for an ID may be closed above the open item that carries it. The coordinator, or the
+librarian if one is deployed, decides each item, never the author
 whose write raised it. The one exception: the librarian may close a `low_confidence` item its own
 write raised, with a written reason. An author sends the item IDs to the librarian and carries on.
+A refused put that leaves an earlier open item on the pair as it stands names that item, and says
+it was raised by an earlier check, audit or refused put; that is still the item to send.
 
 - A real restatement (`same_fact`, `restates_and_extends`) is merged: the finding that stays, A,
   takes the other finding B's detail, and B is removed with `kblam rm B --merged-into A`. Work in
@@ -347,10 +370,16 @@ write raised, with a written reason. An author sends the item IDs to the librari
   otherwise fix a value.
 - An item raised again on a pair resolved distinct before shows the earlier reason ("earlier: …
   were resolved as distinct on …") and, for each finding that changed, its claim then and now.
-  Compare them. Only if the earlier reason is still true of the claims as they are now, run
-  `kblam resolve R-XXXXXXXX --reaffirm`, which records that reason again. Otherwise act on the item,
-  or, if the two state distinct facts for a different reason, resolve it with a new `--distinct`
-  reason.
+  `kblam items`, `put`, `check`, `audit` and `validate --record` print it; plain `validate` and the
+  Stop hook do not. Compare them. Only if the earlier reason is still true of the claims as they
+  are now, run `kblam resolve R-XXXXXXXX --reaffirm`, which records that reason again, carrying the
+  date it was first recorded (a reaffirmation never nests). Otherwise act on the item, or, if the
+  two state distinct facts for a different reason, resolve it with a new `--distinct` reason.
+  `--reaffirm` closes only an open review item, of any verdict except a `quantity_conflict`, on a
+  pair with an earlier distinct resolution; a `revision` item (one side), a rejected item (its
+  finding is not installed) and a pair never resolved distinct are refused, each with the step that
+  works. A rejected item an older kblam recorded without state hashes says either to put the staged
+  file again or, when no staged copy is left, to leave it as it is and tell the user.
 - `kblam items --reworded` lists each rejected item whose finding later went in changed while the
   other finding stayed as it was: the correction the reject asked for, or rewording to get past it.
   Read which.
@@ -404,7 +433,10 @@ resetting `.kblam/` are their decision.
 A refusal, or a Stop hook note, that says `.kblam/` holds state from before fingerprint v2, and a
 K1 error about an old-format (8-digit) `depends_on` stamp, mean the knowledge base or this machine
 predates kblam's current formats. Run `kblam upgrade`: it asks Jev nothing, and prints what it did.
-It re-stamps each old stamp whose target is unchanged; one it leaves means the target changed
-since: re-read the target, then `kblam ack`. Tell the user what it printed: the re-stamped findings
-are committed once, each other machine runs `kblam upgrade` for its own state, and any prompt ids
-it prints are theirs to record in `kblam.toml`.
+It keeps every closed line in the review log and prints, on its own line, any superseded item it
+re-keys while moving the log; the later item keeps the ID and stays open, so send that one with the
+rest. It re-stamps each old stamp whose target is unchanged; one it leaves means the target changed
+since: re-read the target, then `kblam ack`.
+Tell the user what it printed: the re-stamped findings are committed once, each other machine runs
+`kblam upgrade` for its own state, and any prompt ids it prints are theirs to record in
+`kblam.toml`.
