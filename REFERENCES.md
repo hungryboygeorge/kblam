@@ -1,8 +1,10 @@
 # References
 
-External documentation kblam was built against. The Jev model is reached through OpenRouter's
-System One endpoint; TypeSafe publishes the model and its SDK. Earlier notes cite these pages
-by the names in the last column (the file names of a local mirror, retrieved 2026-09-23).
+External documentation kblam was built against. Decision models are reached through OpenRouter's
+System One/Decisions endpoint; TypeSafe publishes the Jev model and the SDK kblam uses. The default
+model is Liquid d1.2-ultra since 2026-11-24, and the shipped thresholds were re-calibrated on it the
+same day. Earlier notes cite these pages by the names in the last column (the file names of a local
+mirror, retrieved 2026-09-23).
 
 ## TypeSafe (Jev) documentation
 
@@ -69,6 +71,15 @@ Index for agents: <https://docs.typesafe.ai/llms.txt>
 | [Answers and responses](https://docs.typesafe.ai/sdk/python/api/types/responses.md) | `typesafe/sdk_python_api_types_responses.md` |
 | [Changelog](https://docs.typesafe.ai/sdk/python/changelog.md) | `typesafe/sdk_python_changelog.md` |
 | [Usage](https://docs.typesafe.ai/sdk/python/usage.md) | `typesafe/sdk_python_usage.md` |
+
+## Liquid (d1.2-ultra) documentation
+
+The default model since 2026-11-24. It speaks the same System One/Decisions API as Jev.
+
+- [d1.2-ultra on OpenRouter](https://openrouter.ai/liquid/d1.2-ultra): model page, pricing, 65,536-token context
+- [OpenRouter Decisions API guide](https://openrouter.ai/docs/guides/features/decisions): request and answer shapes
+- [Liquid Decisions guide](https://docs.liquid.ai/api/guides/decisions): the same API served directly by Liquid
+- [Liquid d1.2 model page](https://docs.liquid.ai/lfm/models/d1): limits, pricing and typed answers
 
 ## OpenRouter documentation
 

@@ -404,12 +404,21 @@ def test_template_is_a_valid_config_with_the_spec_values(tmp_path):
     assert settings.topic_bonus == DEFAULT_JEV["topic_bonus"] == 0.2
     assert settings.key_file == DEFAULT_JEV["key_file"] == "~/kblam/jev!.txt"
     assert settings.key_env == "OPENROUTER_API_KEY"
+    assert settings.model == DEFAULT_JEV["model"] == "liquid/d1.2-ultra"
+    assert settings.expected_served_model == "liquid/d1.2-ultra-20261116"
     assert settings.embedding_model == DEFAULT_JEV["embedding_model"] == "embeddinggemma:300m"
     assert settings.ollama_url == DEFAULT_JEV["ollama_url"] == "http://127.0.0.1:11434"
     assert settings.embedding_query_prefix == "task: search result | query: {text}"
     assert settings.embedding_document_prefix == "title: none | text: {text}"
     policy = parse_policy(settings.thresholds)
-    assert policy.served_model == "typesafe/jev-1.13-20260917" and policy.low_confidence_review == 0.3
+    assert policy.served_model == settings.expected_served_model == "liquid/d1.2-ultra-20261116"
+    assert policy.low_confidence_review == 0.3
+    assert (policy.verdicts["same_fact"].p, policy.verdicts["same_fact"].confidence) == (0.56, 0.45)
+    assert (policy.verdicts["cannot_both_be_true"].p,
+            policy.verdicts["cannot_both_be_true"].confidence) == (0.46, 0.33)
+    assert (policy.verdicts["restates_and_extends"].p,
+            policy.verdicts["restates_and_extends"].confidence) == (0.50, 0.37)
+    assert policy.verdicts["revision"].noul == 0.92
     assert (policy.relation_prompt_id, policy.revision_prompt_id) == (  # the template's thresholds record
         settings.relation_prompt_id, settings.revision_prompt_id)       # its own prompt, one id per question
     assert settings.prompt_id == DEFAULT_PROMPT_ID

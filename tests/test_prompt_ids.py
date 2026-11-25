@@ -305,7 +305,7 @@ def test_rows_keyed_by_fingerprints_no_longer_match_and_are_kept(jkb):
     jkb.add("F-0002", "drift", N)
     existing, new = (Side.of(f, "/") for f in load_view(jkb.cfg).findings)
     cache = PairCache(jkb.root / ".kblam" / "pairs.sqlite")
-    call = {"requested_model": "typesafe/jev-1.13", "served_model": SERVED, "expected_served_model": SERVED,
+    call = {"requested_model": "liquid/d1.2-ultra", "served_model": SERVED, "expected_served_model": SERVED,
             "input_tokens": 700, "output_tokens": 8, "cost": 0.00003, "latency_s": 0.5, "attempts": 1,
             "generation_id": "gen-old", "provider": "TypeSafe"}
     same_fact = {"winner": "same_fact", "confidence": 0.91,

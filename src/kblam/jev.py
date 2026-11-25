@@ -44,8 +44,8 @@ LOG_NAME = "calls.jsonl"
 
 DEFAULT_JEV = {
     "endpoint": "https://openrouter.ai/api/v1/systemone",
-    "model": "typesafe/jev-1.13",
-    "expected_served_model": "typesafe/jev-1.13-20260917",
+    "model": "liquid/d1.2-ultra",
+    "expected_served_model": "liquid/d1.2-ultra-20261116",
     "key_env": "OPENROUTER_API_KEY",
     "key_file": "~/kblam/jev!.txt",  # ~ is the user's home directory (SPEC §9)
     "max_candidates": 30,
@@ -76,7 +76,7 @@ BACKOFF_MAX = 16.0
 RETRY_AFTER_MAX = 60.0          # cap on a server-requested 429 wait
 REQUEST_TIMEOUT = 30.0          # seconds per HTTP attempt
 DEFAULT_WORKERS = 6
-MIN_START_INTERVAL = 60 / 1000  # at most 1,000 request starts a minute (the limit is 1,200)
+MIN_START_INTERVAL = 60 / 1000  # at most 1,000 request starts a minute; Liquid's per-org limit is unpublished
 RETRY_STATUSES = frozenset({408, 429})  # plus every 5xx
 
 

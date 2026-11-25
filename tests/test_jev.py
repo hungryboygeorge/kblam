@@ -19,13 +19,13 @@ from kblam.jev import JevClient, JevUnavailable, PairCache, Side, cost_summary
 from conftest import DEFAULT_PROMPT_ID, KBLAM_TOML, NO_EMBEDDINGS, PROMPT_TOML, TEMPLATE_TOML
 
 KEY = "sk-or-v1-TESTKEY0123456789abcdef"
-SERVED = "typesafe/jev-1.13-20260917"
+SERVED = "liquid/d1.2-ultra-20261116"
 # The rest of the fixtures' [jev] section: NO_EMBEDDINGS (conftest) opens that table and sets
 # embedding_model, so these keys are appended inside it rather than repeating the [jev] header.
 JEV_TOML = """
 endpoint = "https://openrouter.ai/api/v1/systemone"
-model = "typesafe/jev-1.13"
-expected_served_model = "typesafe/jev-1.13-20260917"
+model = "liquid/d1.2-ultra"
+expected_served_model = "liquid/d1.2-ultra-20261116"
 key_env = "OPENROUTER_API_KEY"
 """
 
@@ -118,7 +118,7 @@ class FakeJev:
         usage = {"input_tokens": 400, "output_tokens": 8}
         if self.cost is not None:
             usage["cost"] = self.cost
-        return {"id": "gen-dec-1789738314-abc", "provider": "TypeSafe", "model": self.served,
+        return {"id": "gen-dec-1789738314-abc", "provider": "Liquid", "model": self.served,
                 "answers": answers, "usage": usage}
 
 
@@ -256,7 +256,7 @@ def test_relation_request_shape(jkb):
     (request, body), = fake.requests
     assert str(request.url) == "https://openrouter.ai/api/v1/systemone"
     assert request.headers["authorization"] == f"Bearer {KEY}"
-    assert body["model"] == "typesafe/jev-1.13"
+    assert body["model"] == "liquid/d1.2-ultra"
     assert body["state"] == {"existing": {"claim": E.claim, "scope": ["MX-200"]},
                              "new": {"claim": N.claim, "scope": ["MX-200"]}}
     question = body["questions"]["relation"]
@@ -293,7 +293,7 @@ def test_response_parsing_keeps_openrouter_fields(jkb):
     assert relation.probabilities["same_fact"] == 0.93 and relation.confidence == 0.91
     call = relation.call
     assert (call.served_model, call.input_tokens, call.output_tokens) == (SERVED, 400, 8)
-    assert (call.cost, call.generation_id, call.provider) == (0.0000168, "gen-dec-1789738314-abc", "TypeSafe")
+    assert (call.cost, call.generation_id, call.provider) == (0.0000168, "gen-dec-1789738314-abc", "Liquid")
     assert (call.attempts, call.cached, call.model_mismatch) == (1, False, False)
     assert revision.noul == 0.87 and not hasattr(revision, "confidence")
     record = log_lines(jkb)[0]
@@ -348,8 +348,8 @@ def test_cache_invalidation(jkb, monkeypatch):
         c.ask_relation(E, N)
     assert len(fake.requests) == 4
 
-    jkb.write("kblam.toml", toml.replace("jev-1.13-20260917", "jev-1.14-20261101"))
-    fake.served = "typesafe/jev-1.14-20261101"
+    jkb.write("kblam.toml", toml.replace("liquid/d1.2-ultra-20261116", "liquid/d1.2-20261116"))
+    fake.served = "liquid/d1.2-20261116"
     with client(jkb, fake) as c:
         c.ask_relation(E, N)
     assert len(fake.requests) == 5
@@ -365,11 +365,11 @@ def test_link_bonus_defaults_to_the_spec_value_and_must_not_be_negative(jkb):
 
 
 def test_served_model_mismatch_is_reported_and_not_reused(jkb):
-    fake = FakeJev(served="typesafe/jev-1.14-20261101")
+    fake = FakeJev(served="liquid/d1.2-20261116")
     with client(jkb, fake) as c:
         result = c.ask_relation(E, N)
         assert result.winner == "same_fact"  # the call still returns
-        assert result.call.model_mismatch and result.call.served_model == "typesafe/jev-1.14-20261101"
+        assert result.call.model_mismatch and result.call.served_model == "liquid/d1.2-20261116"
         c.ask_relation(E, N)  # the stored row was served by another model, so it is asked again
     assert len(fake.requests) == 2
     assert [r["model_mismatch"] for r in log_lines(jkb)] == [True, True]

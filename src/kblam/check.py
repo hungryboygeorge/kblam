@@ -153,7 +153,7 @@ def parse_policy(thresholds: dict) -> Policy:
     if policy.enabled:
         if not isinstance(served, str) or not served:
             raise ConfigError(f"{CONFIG_NAME}: [jev.thresholds] served_model must name the served model "
-                              f"the thresholds were calibrated on, e.g. \"typesafe/jev-1.13-20260917\"")
+                              f"the thresholds were calibrated on, e.g. \"liquid/d1.2-ultra-20261116\"")
         if "prompt_id" in thresholds:  # the combined id stands for both questions
             if not isinstance(prompt, str) or not prompt:
                 raise ConfigError(f"{CONFIG_NAME}: [jev.thresholds] prompt_id must be the id of the prompt these "

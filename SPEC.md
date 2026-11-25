@@ -1316,20 +1316,20 @@ no resolution suppresses one.
 
 ### 6.4 Decision policy
 
-Thresholds and modes come from the calibration run (§10.6) and live in `[jev.thresholds]` in
+Thresholds and modes come from the calibration runs (§10.6-§10.8) and live in `[jev.thresholds]` in
 `kblam.toml` (§9), together with the served model ID and the per-question prompt ids
 (`relation_prompt_id`, `revision_prompt_id`, §6.2) they were measured on.
 
 A relation verdict v **fires** when Jev's winner is v, p(v) ≥ T_v and confidence ≥ C_v (the rule
 the calibration measured). The revision verdict fires when noul ≥ T_rev.
 
-| Verdict | Fires at (jev-1.13-20260917, the default wording) | Mode | Message |
+| Verdict | Fires at (liquid/d1.2-ultra-20261116, the default wording) | Mode | Message |
 |---|---|---|---|
-| `same_fact` | p ≥ 0.69, confidence ≥ 0.61 | **reject** | "F-0088 already states this; edit F-0088 instead" |
-| `cannot_both_be_true` | p ≥ 0.58, confidence ≥ 0.46 | **reject** | "probable conflict with F-0102 (p=…): rewrite F-0102 in place so it states the current fact, or correct this finding" |
-| `revision` | noul ≥ 0.75 | **reject** | "this reads as a correction; rewrite the original finding instead" |
+| `same_fact` | p ≥ 0.56, confidence ≥ 0.45 | **reject** | "F-0088 already states this; edit F-0088 instead" |
+| `cannot_both_be_true` | p ≥ 0.46, confidence ≥ 0.33 | **reject** | "probable conflict with F-0102 (p=…): rewrite F-0102 in place so it states the current fact, or correct this finding" |
+| `revision` | noul ≥ 0.92 | **reject** | "this reads as a correction; rewrite the original finding instead" |
 | `quantity_conflict` (§6.3) | code | **reject** | §6.3 |
-| `restates_and_extends` | p ≥ 0.48, confidence ≥ 0.34 | **review**; not raised for a pair linked by `depends_on` or against a reported finding (below) | "this restates F-0088 and adds detail; move the detail into F-0088 (kblam edit F-0088)" |
+| `restates_and_extends` | p ≥ 0.50, confidence ≥ 0.37 | **review**; not raised for a pair linked by `depends_on` or against a reported finding (below) | "this restates F-0088 and adds detail; move the detail into F-0088 (kblam edit F-0088)" |
 | `low_confidence` | no verdict fires on the pair and confidence < 0.3 | **review** | "Jev could not place this against F-0102 (winner …, confidence …); read both" |
 | otherwise | | accept | |
 
@@ -1437,14 +1437,17 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   the rejected one with the reason "superseded by a later item at <first 12 hex digits of the new
   fingerprint>, never adjudicated"; a refused put leaves an open review item with the same ID as it
   stands. kblam rewrites the file whole, under the lock (§7).
-- There is no separate review band below the reject verdicts: at each, the best calibration
-  point with precision ≥ 0.5 was the reject point itself (§10.6).
+- There is no separate review band below the reject verdicts: on Jev, at each verdict the best
+  calibration point with precision ≥ 0.5 was the reject point itself (§10.6). On Liquid,
+  `restates_and_extends` reaches review only (held-out P 0.83, §10.8).
 - **`low_confidence`** comes from a post-hoc look at the calibration pairs, not from a
   pre-registered held-out result (Appendix B.3). Its cut is `low_confidence_review` in
   `[jev.thresholds]`, and absent means off. The cut is 0.3 since 2026-09-24 (coordinator, on the
   user's delegation of this question), after the first cut, 0.49 (user, 2026-09-22), raised 425
-  review items in the calibration-topic migration and none of them led to a merge. Field
-  monitoring (§10.7) decides whether it stays.
+  review items in the calibration-topic migration and none of them led to a merge. On Liquid
+  (2026-11-24), 37 of 179 pairs fall below 0.49 and 17 of those are positives; below 0.3 are 10
+  pairs, 9 of them positives, so the 0.3 cut stays. Field monitoring (§10.7) decides whether it
+  stays.
 - **Numeric paraphrase false reject (known):** "removes about a quarter of the difference" vs
   "leaves about three quarters of it" fired `cannot_both_be_true` at p 0.94 in both runs (TOP-008).
   The user decided (2026-09-22) that contradictions block the write anyway; the author rewrites
@@ -1491,19 +1494,18 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
 - `kblam audit` asks each candidate pair that has no cached answer in either direction (lower ID
   as `existing`) and the revision question for each finding without one, so after a baseline it
   only asks what changed.
-- **Cost** is $0.042 per million input tokens; output tokens are reported but not charged (both
-  observed in the M3 smoke, 2026-09-22). Measured with the draft wording on one-sentence claims: a
-  relation pair is 771 input tokens ($0.000032), a revision question 390 ($0.000016); most of the
-  relation count is the fixed question text. So one write with 30 candidates ≈ 24k tokens ≈
-  $0.001, and a one-time baseline over ~4,500 candidate pairs ≈ 3.5M tokens ≈ $0.15 (longer claims
-  raise both); after that, about $1 a month (the cost of about a thousand such writes). Log actual
-  `usage.cost` from each response to `calls.jsonl`; `kblam cost` summarises it.
-- **Model drift.** kblam requests `[jev] model`, `typesafe/jev-1.13`: a version, not the moving
-  `jev-latest` alias. Each response names the dated snapshot that served it
-  (`typesafe/jev-1.13-20260917`). TypeSafe advises pinning the version thresholds were tuned on
-  (desk-jevdocs Q7), but whether OpenRouter accepts a dated snapshot in the request is not
-  documented, so kblam detects a new snapshot rather than preventing one. Two settings name the
-  expected snapshot. `[jev] expected_served_model` decides which answers the cache stores and
+- **Cost** is $0.042 per million input tokens; output tokens are free (observed on Liquid,
+  2026-11-24). Measured on Liquid d1.2-ultra with the default wording: a relation pair is about
+  640 input tokens ($0.000027), a revision question about 150 ($0.000006); most of the relation
+  count is the fixed question text. The 136-item calibration set plus the 84 constructed pairs,
+  run twice, was 242,656 input tokens and $0.010192. So one write with 30 candidates ≈ 19k tokens
+  ≈ $0.0008, and a one-time baseline over ~4,500 candidate pairs ≈ 2.9M tokens ≈ $0.12 (longer
+  claims raise both); after that, roughly $1 a month at the same volume. Log actual `usage.cost`
+  from each response to `calls.jsonl`; `kblam cost` summarises it.
+- **Model drift.** kblam requests `[jev] model`, `liquid/d1.2-ultra`: a version, not a moving
+  alias. Each response names the dated snapshot that served it (`liquid/d1.2-ultra-20261116`).
+  OpenRouter accepts the undated model ID and serves the dated snapshot; kblam detects a new
+  snapshot rather than preventing one. Two settings name the expected snapshot. `[jev] expected_served_model` decides which answers the cache stores and
   reuses: an answer from another snapshot serves the check that asked for it, is never cached, and
   `kblam cost` counts it. `[jev.thresholds] served_model` decides whether the thresholds apply
   (§6.4). Both name the snapshot the thresholds were measured on, and both change together after a
@@ -2732,8 +2734,8 @@ primary_provenance = ["observed", "decoded"]   # what may count as primary suppo
 endpoint = "https://openrouter.ai/api/v1/systemone"
 # key_env = "OPENROUTER_API_KEY"   # kblam.toml may hold only these two defaults (below)
 # key_file = "~/kblam/jev!.txt"
-model = "typesafe/jev-1.13"
-expected_served_model = "typesafe/jev-1.13-20260917"   # §6.5: the snapshot whose answers are cached
+model = "liquid/d1.2-ultra"
+expected_served_model = "liquid/d1.2-ultra-20261116"   # §6.5: the snapshot whose answers are cached
 max_candidates = 30
 topic_bonus = 0.2              # §6.1: same-topic similarity bonus, as a fraction of the top score (BM25 only)
 link_bonus = 0.15              # §6.1: shared anchor or evidence bonus, as a fraction of the top score
@@ -2744,14 +2746,14 @@ embedding_document_prefix = "title: none | text: {text}"
 quantity_rel_tolerance = 0.0   # §6.3
 workers = 6                    # parallel pair requests
 
-[jev.thresholds]      # calibrated on the default prompt (§10.6); no entry = verdict disabled
-served_model = "typesafe/jev-1.13-20260917"   # §6.4: the snapshot the thresholds were measured on
+[jev.thresholds]      # calibrated on the default prompt (§10.8); no entry = verdict disabled
+served_model = "liquid/d1.2-ultra-20261116"   # §6.4: the snapshot the thresholds were measured on
 relation_prompt_id = "6d79e4e0e409"   # §6.2: the shipped default's ids (the criteria below are abbreviated)
 revision_prompt_id = "d9a34c823fe3"
-same_fact            = { p = 0.69, confidence = 0.61, mode = "reject" }
-cannot_both_be_true  = { p = 0.58, confidence = 0.46, mode = "reject" }
-restates_and_extends = { p = 0.48, confidence = 0.34, mode = "review" }
-revision             = { noul = 0.75, mode = "reject" }
+same_fact            = { p = 0.56, confidence = 0.45, mode = "reject" }
+cannot_both_be_true  = { p = 0.46, confidence = 0.33, mode = "reject" }
+restates_and_extends = { p = 0.50, confidence = 0.37, mode = "review" }
+revision             = { noul = 0.92, mode = "reject" }
 low_confidence_review = 0.3    # §6.4; absent = off
 
 # The Jev questions, sent as written (§6.2). The option keys, the question types and the state shapes
@@ -2972,6 +2974,22 @@ migration, and 18 were closed as distinct: at least 53% of its closed items, abo
 bar's 50%, so its recalibration is due as soon as 20 of its items have closed, if they have
 not already (§13). For `low_confidence` at the 0.3 cut, and for the reject verdicts (whose rejected
 items are recorded only since commit `af316b5`), this document has no counts yet.
+
+### 10.8 Result (2026-11-24, liquid/d1.2-ultra-20261116, the default wording)
+The same labelled set and threshold-selection rule as §10.6, re-run twice through the default
+questions. 136 corpus items (95 relation pairs, 41 revision items) and 84 constructed top-up pairs;
+440 requests, 242,656 input tokens, $0.010192. The run used the combined prompt id
+`4dda2f781f12`; the current tree hashes the same questions separately as `6d79e4e0e409` and
+`d9a34c823fe3`. Both corpus runs returned identical winners and probabilities (0/95 relation
+flips, 0/41 revision flips over 0.1); the top-up pair winners did not change (0/84), though some
+probabilities moved by up to 0.05. Held-out precision / recall at the config thresholds:
+`cannot_both_be_true` 1.00 / 0.78 (T 0.46, C 0.33), `revision` 1.00 / 0.91 (noul 0.92),
+`same_fact` 1.00 / 0.79 (T 0.56, C 0.45), all reject; `restates_and_extends` 0.83 / 0.86 (T 0.50,
+C 0.37), review. The selection grid includes the returned values; the config uses two-decimal
+floors that preserve the chosen calibration cut-offs. The fixed contradiction thresholds raised no
+false positives on the top-up pairs in either run. `low_confidence_review` stays 0.3 (§6.4). Limits
+as in §10.6: `same_fact` held-out positives are mostly constructed, and its one held-out corpus
+positive was missed.
 
 ## 11. Migration of an existing corpus
 
@@ -3587,7 +3605,9 @@ both directions against a pool of 461 claims.
 (evidence `derived/low-confidence.md` in the calibration package), not a pre-registered held-out
 result. Below confidence 0.49, 12 of 179 pairs fell in the band and 7 were contradictions,
 duplicates or extensions that the verdicts missed. Below 0.3, 2 pairs fell in it, and both were such
-positives. desk-jev-wording A3 weighs the band's false reviews against the positives it catches.
+positives. On Liquid (2026-11-24), 37 of 179 pairs fall below 0.49 and 17 of those are positives;
+below 0.3 are 10 pairs, 9 of them positives. desk-jev-wording A3 weighs the band's false reviews
+against the positives it catches.
 
 **B.4 The calibration-topic migration** (166 checks, 4077 asked pairs, claims up to 250 words;
 `.kblam/checks.jsonl` and `review.jsonl` in the pilot project, 2026-09-24):

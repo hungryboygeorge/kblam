@@ -29,7 +29,7 @@ from test_rm_renumber import commit_all, git, needs_git, no_outer_git  # noqa: F
 # The fixtures' prompt is the template's default (PROMPT_TOML), so its thresholds carry that id.
 THRESHOLDS = """
 [jev.thresholds]
-served_model = "typesafe/jev-1.13-20260917"
+served_model = "liquid/d1.2-ultra-20261116"
 prompt_id = "PROMPT_ID"
 same_fact            = { p = 0.67, confidence = 0.59, mode = "reject" }
 cannot_both_be_true  = { p = 0.59, confidence = 0.49, mode = "reject" }
@@ -261,14 +261,14 @@ def test_jev_unavailable_is_unchecked_until_check_pending(jkb, monkeypatch, caps
 def test_model_or_prompt_mismatch_turns_rejects_into_review(jkb, capsys, change):
     """Thresholds calibrated on another model, or on another prompt, reject nothing (SPEC §6.4)."""
     if change == "served":
-        jkb.fake.served = "typesafe/jev-1.14-20261101"
+        jkb.fake.served = "typesafe/jev-1.13-20260917"
     else:
         set_config(jkb, THRESHOLDS.replace(DEFAULT_PROMPT_ID, "0123456789ab"))
     jkb.add("F-0001", "motor", E1)
     jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
     assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", N))) == 0
     out = capsys.readouterr().out
-    assert "WARNING: the [jev.thresholds] in kblam.toml were calibrated on typesafe/jev-1.13-20260917" in out
+    assert "WARNING: the [jev.thresholds] in kblam.toml were calibrated on liquid/d1.2-ultra-20261116" in out
     assert "No Jev verdict of this check rejects" in out and "Re-calibrate (SPEC §10)" in out
     if change == "prompt":  # the warning names both ids: what the check used, and what it recorded
         assert f"prompt {DEFAULT_PROMPT_ID} (thresholds: 0123456789ab)" in out
