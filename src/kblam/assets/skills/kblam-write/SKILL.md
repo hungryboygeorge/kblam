@@ -295,7 +295,7 @@ item is open:
   because you build on it, not to get past a check. A "not raised:" line needs no action. A
   `depends_on` link on either finding, to a premise you really build on, closes an open
   `restates_and_extends` item on the pair at the next put or check of either finding.
-- `low_confidence`: Jev could not place the pair; read both findings.
+- `low_confidence`: the decision model could not place the pair; read both findings.
 - Reject verdicts that `kblam check`, `kblam audit` or the Stop hook find on findings already in
   `{{kb_root}}/`.
 

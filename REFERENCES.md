@@ -74,12 +74,17 @@ Index for agents: <https://docs.typesafe.ai/llms.txt>
 
 ## Liquid (d1.2-ultra) documentation
 
-The default model since 2026-11-24. It speaks the same System One/Decisions API as Jev.
+The default model since 2026-11-24. It speaks the same System One/Decisions API as Jev. Liquid
+pages are cited by URL; there is no local mirror.
 
-- [d1.2-ultra on OpenRouter](https://openrouter.ai/liquid/d1.2-ultra): model page, pricing, 65,536-token context
+- [d1.2-ultra on OpenRouter](https://openrouter.ai/liquid/d1.2-ultra): model page, pricing, 65,536 input tokens per question
 - [OpenRouter Decisions API guide](https://openrouter.ai/docs/guides/features/decisions): request and answer shapes
 - [Liquid Decisions guide](https://docs.liquid.ai/api/guides/decisions): the same API served directly by Liquid
 - [Liquid d1.2 model page](https://docs.liquid.ai/lfm/models/d1): limits, pricing and typed answers
+- [Your data](https://docs.liquid.ai/api/guides/your-data): how Liquid uses and retains request content
+
+A machine that points `[jev] endpoint` at `https://api.liquid.ai/decisions` must also change the
+project's `[jev] model` to `d1.2-ultra`; the machine-config layer does not override the model.
 
 ## OpenRouter documentation
 

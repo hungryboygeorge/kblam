@@ -419,6 +419,9 @@ def test_template_is_a_valid_config_with_the_spec_values(tmp_path):
     assert (policy.verdicts["restates_and_extends"].p,
             policy.verdicts["restates_and_extends"].confidence) == (0.50, 0.37)
     assert policy.verdicts["revision"].noul == 0.92
+    assert [policy.verdicts[v].mode for v in
+            ("same_fact", "cannot_both_be_true", "restates_and_extends", "revision")] == \
+           ["reject", "reject", "review", "reject"]
     assert (policy.relation_prompt_id, policy.revision_prompt_id) == (  # the template's thresholds record
         settings.relation_prompt_id, settings.revision_prompt_id)       # its own prompt, one id per question
     assert settings.prompt_id == DEFAULT_PROMPT_ID

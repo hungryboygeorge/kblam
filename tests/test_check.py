@@ -73,7 +73,7 @@ class ScriptedJev:
                                  "probabilities": probabilities}
             else:
                 answers[name] = {"type": "noul", "noul": self.nouls.get(state["new"]["claim"], 0.05)}
-        return httpx2.Response(200, json={"id": "gen-1", "provider": "TypeSafe", "model": self.served,
+        return httpx2.Response(200, json={"id": "gen-1", "provider": "Liquid", "model": self.served,
                                           "answers": answers, "usage": {"input_tokens": 700, "output_tokens": 8,
                                                                         "cost": 0.00003}})
 
@@ -153,7 +153,7 @@ def test_low_confidence_band_on_and_off(jkb):
     jkb.add("F-0001", "motor", E1)
     jkb.fake.relations[(E1, N)] = ("compatible_same_subject", 0.6, 0.40)
     assert kinds(do_put(jkb, stage(jkb, "F-0002", "drift", N))) == [("low_confidence", "review")]
-    assert "Jev could not place this against F-0001 (winner compatible_same_subject, confidence 0.40)" in \
+    assert "the decision model could not place this against F-0001 (winner compatible_same_subject, confidence 0.40)" in \
            load_items(jkb.cfg)[0].message
 
     set_config(jkb, THRESHOLDS.replace("low_confidence_review = 0.49\n", ""))
@@ -922,7 +922,7 @@ def test_check_rejects_bad_arguments(jkb, capsys):
 # --- configuration ------------------------------------------------------------------------------
 
 
-def test_spec_section_9_jev_config_is_accepted(jkb):
+def test_fixture_thresholds_are_accepted(jkb):
     set_config(jkb, jev_extra='max_candidates = 30\nquantity_rel_tolerance = 0.0\nworkers = 6\n')
     policy = parse_policy(JevClient(jkb.cfg).settings.thresholds)
     assert policy.verdicts["same_fact"].p == 0.67 and policy.verdicts["revision"].noul == 0.75

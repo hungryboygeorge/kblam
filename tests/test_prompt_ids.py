@@ -31,7 +31,7 @@ RELATION_ID = "6d79e4e0e409"   # SPEC §6.2: the ids of the shipped default word
 REVISION_ID = "d9a34c823fe3"
 COMBINED_ID = "4dda2f781f12"
 OTHER_ID = "0123456789ab"      # an id recorded for some other wording
-OTHER_MODEL = "typesafe/jev-1.14-20261101"
+OTHER_MODEL = "liquid/d1.2-20261116"
 
 RELATION_TEXT = "The claims are about different subjects."
 REVISION_TEXT = "The claim states a fact directly, without referring to an earlier claim."
@@ -307,7 +307,7 @@ def test_rows_keyed_by_fingerprints_no_longer_match_and_are_kept(jkb):
     cache = PairCache(jkb.root / ".kblam" / "pairs.sqlite")
     call = {"requested_model": "liquid/d1.2-ultra", "served_model": SERVED, "expected_served_model": SERVED,
             "input_tokens": 700, "output_tokens": 8, "cost": 0.00003, "latency_s": 0.5, "attempts": 1,
-            "generation_id": "gen-old", "provider": "TypeSafe"}
+            "generation_id": "gen-old", "provider": "Liquid"}
     same_fact = {"winner": "same_fact", "confidence": 0.91,
                  "probabilities": {o: (0.93 if o == "same_fact" else 0.0175) for o in jev_prompts.RELATION_OPTIONS}}
     old = [(SERVED, COMBINED_ID, "relation", existing.fingerprint, new.fingerprint),

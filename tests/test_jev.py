@@ -574,7 +574,7 @@ def test_a_bad_machine_config_is_a_config_error(kb, home, text, message):
 
 
 def test_unusable_answer_is_unavailable(jkb):
-    bad = {"id": "gen-1", "provider": "TypeSafe", "model": SERVED, "usage": {"input_tokens": 5, "output_tokens": 0},
+    bad = {"id": "gen-1", "provider": "Liquid", "model": SERVED, "usage": {"input_tokens": 5, "output_tokens": 0},
            "answers": {"relation": {"type": "choice", "choice": "maybe", "confidence": 0.5,
                                     "probabilities": {"maybe": 1.0}}}}
     with client(jkb, FakeJev(queue=[(200, bad)])) as c:

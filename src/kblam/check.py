@@ -525,7 +525,8 @@ def _message(verdict: str, existing: str | None, *, p: float | None = None, winn
     if verdict == REVISION:
         return "this reads as a correction; rewrite the original finding instead"
     if verdict == LOW_CONFIDENCE:
-        return f"Jev could not place this against {existing} (winner {winner}, confidence {confidence:.2f}); read both"
+        return (f"the decision model could not place this against {existing} "
+                f"(winner {winner}, confidence {confidence:.2f}); read both")
     q = quantity
     return (f"{existing} gives {q.name} = {_format_value(q.existing_value, q.existing_unit)} and this finding "
             f"gives {_format_value(q.new_value, q.new_unit)}; rewrite {existing} in place, correct this finding, "

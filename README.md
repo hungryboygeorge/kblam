@@ -161,7 +161,7 @@ or a quantity conflict rejected a `put`.
 ### Review items, and running without Jev
 
 Jev's verdicts are gated by thresholds that a calibration run measured for one served model,
-`typesafe/jev-1.13-20260917`, and for the default question wording (SPEC.md §10). `kblam.toml`
+`liquid/d1.2-ultra-20261116`, and for the default question wording (SPEC.md §10.8). `kblam.toml`
 records both. If the model that answers or your wording differs from what the thresholds were
 measured on, no Jev verdict rejects a write: every one that fires becomes a review item, and kblam
 warns that recalibration is needed. Quantity conflicts still reject, because code decides them.
@@ -211,8 +211,9 @@ file length limits, the revision-history phrases that K4 and K5 look for, the ag
 to resolve items and remove findings (`adjudicators`), the lock and recheck timeouts, who approves
 the `check:` commands that `kblam recheck` runs (`recheck_person_approval`: false by default, so the
 agent running `recheck` approves each one itself, and true to leave that to a person at a terminal),
-the review records' folder and provenance vocabulary (`[review]`), the Jev model and thresholds, the
-embedding settings, and the wording of the Jev questions. SPEC.md §9 documents every key. The file
+the review records' folder and provenance vocabulary (`[review]`), the decision model and
+thresholds, the embedding settings, and the wording of the Jev questions. SPEC.md §9 documents
+every key. The file
 is committed, so it holds nothing machine-specific, and the API key never goes in it; where the key
 is read from, and where requests go beyond OpenRouter and a local ollama, are set per machine as
 described under installation. Agents are not allowed to edit `kblam.toml`, so change it by hand.
@@ -254,13 +255,16 @@ the rule and the skill that `kblam init` installs under `.claude/`, since only C
 them by itself.
 
 Each `kblam put` sends the claim paragraph and scope of the new finding, and of up to 30 similar
-existing findings, to Jev, a model from TypeSafe AI, through OpenRouter. The rest of each finding
-is not sent, and the similarity search that chooses them runs locally, with ollama or BM25. The
-Jev check needs an OpenRouter API key with credit, and the section "requirements" above gives its
-cost. Whether to send claim text to that service and pay for it is your user's decision; OpenRouter
-describes what it keeps on its
-[privacy and logging page](https://openrouter.ai/docs/features/privacy-and-logging). With the Jev
-check switched off, kblam still applies its deterministic rules and compares numeric quantities.
+existing findings, to Liquid d1.2-ultra, a model from Liquid AI, through OpenRouter. The rest of
+each finding is not sent, and the similarity search that chooses them runs locally, with ollama or
+BM25. The check needs an OpenRouter API key with credit, and the section "requirements" above gives
+its cost. Whether to send claim text to that service and pay for it is your user's decision;
+OpenRouter describes what it keeps on its
+[privacy and logging page](https://openrouter.ai/docs/features/privacy-and-logging), and Liquid
+describes how it uses and retains request content on its
+[Your data page](https://docs.liquid.ai/api/guides/your-data). With the check switched off, kblam
+still applies its deterministic rules and compares numeric quantities. The configuration table and
+commands still call this check `jev`.
 
 kblam also assumes that someone other than a finding's author settles the review items the Jev
 check raises, and decides the review records an author files: a librarian agent if one is deployed,
