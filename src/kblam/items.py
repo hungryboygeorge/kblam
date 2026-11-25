@@ -174,7 +174,7 @@ def stats_lines(rows: list[VerdictStats]) -> list[str]:
         lines.append(f"  {row.verdict} ({row.mode or 'disabled'}): {counts}; {result}")
     due = [row.verdict for row in rows if row.due]
     lines.append("kblam items --stats: " + (
-        f"recalibrate {', '.join(due)} (SPEC §10.3-§10.5, on pairs that include long claims); until then "
+        f"recalibrate {', '.join(due)} (on pairs that include long claims); until then "
         f"{'it keeps its' if len(due) == 1 else 'each keeps its'} mode" if due
         else "no verdict is due for recalibration"))
     return lines

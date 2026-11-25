@@ -832,6 +832,40 @@ def test_reaffirm_refuses_an_older_rejected_item_with_no_staged_copy(jkb, capsys
     assert f"{item.id} was recorded by an older kblam" in capsys.readouterr().err
 
 
+def test_reaffirm_refuses_an_older_rejected_revision_item(jkb, capsys, monkeypatch):
+    """BLOCKING 1: a rejected revision item recorded before M6.10 is checked for its state hashes first, so
+    the text it prints names the put that records them, not the revision item's --distinct, which fails (D49)."""
+    jkb.fake.nouls[N] = 0.9
+    staged = stage(jkb, "F-0001", "drift", N)
+    assert run(jkb, "put", str(staged)) == 4
+    item, = load_items(jkb.cfg)
+    assert item.verdict == "revision"
+    strip_states(jkb)  # an item written before M6.10, whose staged copy is still in .kblam/staging
+    shown = staged.relative_to(jkb.root).as_posix()
+    capsys.readouterr()
+    assert run(jkb, "resolve", item.id, "--reaffirm") == 1
+    err = capsys.readouterr().err
+    assert err == (
+        f"kblam resolve: {item.id} is a rejected item recorded by an older kblam, without the state hashes a "
+        f"resolution needs; the put was refused, so there is nothing to reaffirm. Run kblam put {shown} again: "
+        f"a put that is still refused prints the item to resolve, and a put that goes in closes {item.id}\n")
+    assert "is a revision item" not in err
+    assert f"resolve {item.id} --distinct" not in err
+
+    # D49: the printed put stamps the same item with the state hashes, and prints the item to resolve
+    monkeypatch.chdir(jkb.root)
+    capsys.readouterr()
+    assert run(jkb, "put", shown) == 4
+    out = capsys.readouterr().out
+    stamped, = load_items(jkb.cfg)
+    assert (stamped.id, stamped.new_state) == (item.id, state(N))
+    assert item.id in out
+
+    assert run(jkb, "resolve", item.id, "--distinct", "it gives the warm-up time as measured") == 0
+    assert run(jkb, "put", shown) == 0
+    assert open_ids(jkb) == []
+
+
 def test_reaffirm_refuses_a_pair_never_resolved_as_distinct(jkb, capsys):
     item_id = restated(jkb)
     before = seed_ledger(jkb)

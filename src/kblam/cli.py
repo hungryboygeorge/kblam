@@ -265,8 +265,9 @@ def _cmd_put(cfg, args) -> int:
             if item is None and verdict.mode == "reject" and verdict.verdict in JEV_REJECTS:
                 # The refused put recorded nothing over an item an earlier check, audit or refused put left
                 # open at this ID, so name that item: otherwise the agent sees no R-… to send to the
-                # adjudicator (SPEC §6.4). A quantity_conflict records no item and no resolution closes
-                # one, so its own describe() line, which names no resolve, stands (§6.3).
+                # adjudicator (SPEC §6.4). A refused put records no quantity_conflict item, but check and audit
+                # do, and no resolution closes one, so its own describe() line, which names no resolve, stands
+                # (§6.3).
                 if open_by_id is None:
                     open_by_id = {i.id: i for i in load_items(cfg) if i.open}
                 earlier = open_by_id.get(review_item(verdict).id)

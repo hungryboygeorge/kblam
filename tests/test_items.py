@@ -222,8 +222,8 @@ def test_items_stats_counts_each_verdict_and_applies_the_recalibration_rule(jkb,
                            "review verdict allows")
     assert out[5].endswith("; keeps its mode: 15 of 30 closed review items distinct (50%), within the 50% a "
                            "review verdict allows")
-    assert out[6] == ("kblam items --stats: recalibrate same_fact, restates_and_extends (SPEC §10.3-§10.5, on "
-                      "pairs that include long claims); until then each keeps its mode")
+    assert out[6] == ("kblam items --stats: recalibrate same_fact, restates_and_extends (on pairs that include "
+                      "long claims); until then each keeps its mode")
     assert len(out) == 7 and "quantity_conflict" not in "\n".join(out)
 
 

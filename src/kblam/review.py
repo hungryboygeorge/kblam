@@ -92,6 +92,9 @@ class ReviewItem:
             return (f"rejected {self.id} {shown}: {self.message}. The put was refused: send {self.id} to the "
                     f"librarian, which resolves it only when {misread} "
                     f"(kblam resolve {self.id} --distinct \"<reason>\")")
+        if self.verdict == QUANTITY_CONFLICT:
+            return (f"review {self.id} {shown}: {self.message}. Edit a finding: if the two findings measure "
+                    f"different things, rename the quantity in one of them; otherwise make them give one value")
         if self.verdict == REVISION:
             return (f"review {self.id} {shown}: {self.message}. Edit a finding, or if {misread}: "
                     f"kblam resolve {self.id} --distinct \"<reason>\"")
@@ -482,10 +485,16 @@ def _state_in_tree(cfg: Config, item: ReviewItem, findings: dict[str, Finding], 
     if fps.get(finding_id) == fp:
         return Side.of(findings[finding_id], "").state_hash  # the state hash reads no fingerprint
     staged = _staged_finding(cfg, finding_id)
+    if staged is None:
+        raise ReviewError(
+            f"{item.id} was recorded by an older kblam, without the state hash a resolution records for "
+            f"{finding_id}, and {finding_id} is not in the knowledge base at the fingerprint the item was raised "
+            f"at ({fp}), and no staged copy is left, so neither --reaffirm nor --distinct can close it yet. "
+            f"Leave it as it is and tell the user")
     raise ReviewError(
         f"{item.id} was recorded by an older kblam, without the state hash a resolution records for "
         f"{finding_id}, and {finding_id} is not in the knowledge base at the fingerprint the item was raised at "
-        f"({fp}). kblam put {staged or f'the staged {finding_id}'} again: a put that is still refused prints the "
+        f"({fp}). kblam put {staged} again: a put that is still refused prints the "
         f"item to resolve, with the state hashes a resolution needs")
 
 
@@ -574,11 +583,6 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
             sides.append((item.existing_id, item.existing_fp, item.existing_state))
         findings = _findings_by_id(view)
         if reaffirm:
-            if revision:
-                raise ReviewError(
-                    f"{item_id} is a revision item, which has one side, so there is no pair resolution to "
-                    f"reaffirm. If {item.new_id} states a fact directly rather than correcting an earlier "
-                    f"claim, run kblam resolve {item_id} --distinct REASON")
             if item.kind == "rejected":
                 try:
                     for finding_id, fp, state in sides:
@@ -603,6 +607,12 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
                         f"{item_id} is a rejected item recorded by an older kblam, without the state hashes a "
                         f"resolution needs, and its finding is no longer staged at that version, so neither "
                         f"--reaffirm nor --distinct can close it yet. Leave it as it is and tell the user") from None
+            if revision:
+                raise ReviewError(
+                    f"{item_id} is a revision item, which has one side, so there is no pair resolution to "
+                    f"reaffirm. If {item.new_id} states a fact directly rather than correcting an earlier "
+                    f"claim, run kblam resolve {item_id} --distinct REASON")
+            if item.kind == "rejected":
                 raise ReviewError(
                     f"{item_id} is a rejected item: the put was refused, so the refused version of {item.new_id} "
                     f"is not installed and there is nothing to reaffirm. If the two findings state different facts, "
