@@ -173,11 +173,11 @@ says a new or edited finding restates or contradicts a finding, and an adjudicat
 that pair distinct, kblam installs the finding and opens a review item that shows the earlier reason
 and each changed claim then and now. `kblam validate` fails until the coordinator settles it with
 `kblam resolve ... --distinct` when the findings state distinct facts, or `--reaffirm` when the
-earlier reason still holds; the earlier reason and the skill explain which route. A pair never
-resolved distinct is still refused. `kblam items` lists the review, rejected and unchecked items
-that Jev's check raises, while `kblam review list` lists only the review records under
-`research-review/`; both `kblam review list`'s empty output and a refused put's last line point to
-`kblam items`.
+earlier reason still holds; the earlier reason helps decide whether it still holds; the skill
+gives both commands. A pair never resolved distinct is still refused. `kblam items` lists the
+review, rejected and unchecked items that Jev's check raises, while `kblam review list` lists only
+the review records under `research-review/`; both `kblam review list`'s empty output and a refused
+put's last line point to `kblam items`.
 
 An open review item, or an unchecked item left when Jev could not be reached, makes
 `kblam validate` fail until the item is closed, and the pre-commit hook refuses commits that

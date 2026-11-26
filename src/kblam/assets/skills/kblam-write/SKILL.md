@@ -344,8 +344,8 @@ item is open:
   longer refuses the put: the finding is installed, and an open review item shows the earlier reason
   and each changed finding's claim then and now. `kblam validate` fails until an adjudicator settles
   it with `kblam resolve R-XXXXXXXX --distinct "<reason>"` when the findings state distinct facts, or
-  `--reaffirm` when the earlier reason still holds; the item's earlier reason and this skill explain
-  which route. A pair never resolved distinct is still rejected.
+  `--reaffirm` when the earlier reason still holds; the earlier reason helps decide whether it still
+  holds; this skill gives both commands. A pair never resolved distinct is still rejected.
 
 Changing either finding's claim, label, scope, quantities or evidence closes the item (the put
 re-checks the pair and raises a new item if a verdict still fires).
@@ -372,10 +372,11 @@ it was raised by an earlier check, audit or refused put; that is still the item 
   `kblam put <staged file>`; remove B before the put, not after, because a put of A that states B's
   fact is refused while B is installed, by K9 ("claim duplicates B") or, unless the pair already has
   an earlier `distinct` resolution, by a `same_fact` reject (exit 4) whose text says to edit B. When
-  the pair has an earlier `distinct` resolution, the put instead installs A with an open review
-  item, and `validate` fails until it is settled (§6.4). Two findings that state one fact must not
-  both stay in `{{kb_root}}/`, and here B is the one being merged away, so remove it instead of
-  editing it. The removal leaves A's bytes alone, so the staged copy still puts.
+  the pair has an earlier `distinct` resolution and K9 does not fire, the put instead installs A
+  with an open review item, and `validate` fails until it is settled (§6.4). Two findings that
+  state one fact must not both stay in `{{kb_root}}/`, and here B is the one being merged away, so
+  remove it instead of editing it. The removal leaves A's bytes alone, so the staged copy still
+  puts.
   Deleting a finding file any other way is denied.
 - `kblam rm` and `kblam renumber` refuse a finding that a review record links; a retired (`stale`)
   record no longer links, since it is retired only to settle that dead end. Records never follow a

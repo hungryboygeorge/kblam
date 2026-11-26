@@ -2709,8 +2709,9 @@ a skill would miss the moments it is for; writing guidance loaded into every rea
     - that a `same_fact` or `cannot_both_be_true` reject on a pair resolved `distinct` before is
       demoted to an open review item: the put installs the finding, the item shows the pair, the
       earlier reason and each changed claim then and now, and plain `validate` fails until an
-      adjudicator settles it with `--distinct` or `--reaffirm` as the item says; a pair never
-      resolved still rejects;
+      adjudicator settles it with `--distinct` when the findings state distinct facts, or
+      `--reaffirm` when the earlier reason still holds; the item's earlier reason and the skill
+      explain which route; a pair never resolved still rejects;
     - who decides: the coordinator, or the librarian if one is deployed (§8.1), never the author
       whose write raised the item. The one exception is the librarian closing a `low_confidence`
       item its own write raised (§8.1). An author sends the IDs to the librarian and carries on;
