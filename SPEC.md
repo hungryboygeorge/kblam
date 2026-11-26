@@ -174,7 +174,9 @@ Research behind this design (the sources are listed under "About this document")
 │   ├── tasks/claim-task-NNNN.yaml             # a replication or confirmation of a finding revision
 │   └── uses/checked-use-NNNN.yaml             # one citation of a challenged assertion
 ├── .claude/                   # the §8.2 rule and skill and the §8 hook entries (kblam init)
-├── CLAUDE.md                  # carries the §8.2 pointer line
+├── .opencode/                 # OpenCode only: the §8.4 plugin and a skill copy (kblam init)
+├── AGENTS.md                  # if present: the OpenCode reading block (§8.2, kblam init)
+├── CLAUDE.md                  # the §8.2 pointer line; the OpenCode block if no AGENTS.md
 └── .kblam/                    # gitignored machine state, never committed (§8)
     ├── pairs.sqlite           # Jev answers and "checked" marks (§6.5)
     ├── embeddings.sqlite      # embedding vector cache (§6.1)
@@ -1648,7 +1650,8 @@ prints the kblam version and, for an install that records the commit it was buil
 | `kblam prompt-id` | print the ids of this project's Jev prompt (its `[jev.prompt]` tables): the combined id, then each question's own, which `[jev.thresholds]` records and calibration is tied to (§6.2, §9) |
 | `kblam jev-smoke` | ask Jev one synthetic relation pair and one revision question and report the answers, the served model and the cost: a live check of the key, the endpoint and the model. Exit 1 unless the pair comes back `same_fact` and the noul is at least 0.5 |
 | `kblam hook <event>` | entry point for Claude Code hooks (§8) |
-| `kblam init [--update]` | set up the current git repository for kblam (§7.1); `--update` rewrites the files kblam owns to the installed version |
+| `kblam opencode-hook` | entry point for the OpenCode plugin (§8.4): one JSON request on stdin, one answer on stdout, always exit 0; not for direct use |
+| `kblam init [--opencode\|--no-opencode] [--update]` | set up the current git repository for kblam (§7.1); `--opencode` writes the OpenCode plugin, skill copy and reading block even without a project marker, `--no-opencode` leaves them out, `--update` rewrites the files kblam owns to the installed version |
 | `kblam migrate …` | planned, not specified and not built: helpers for splitting an existing document into findings (§11 step 3, §13) |
 | `kblam challenge …`, `kblam task …`, `kblam use review …`, `kblam use review-all …`, `kblam review …` | source challenges, claim tasks, checked uses, decisions and the review index (§5.2.5). `kblam review list` lists review records, not the Jev items: `kblam items` lists those (above) |
 
@@ -2117,7 +2120,8 @@ third party puts into the knowledge base, not an agent on this machine set on ru
 
 Packaging: one install per machine, one command per project (user, 2026-09-23). No Claude Code
 plugin: plugins can't ship rules, and each machine would still need an install step
-(desk-hooks P1, P3).
+(desk-hooks P1, P3). OpenCode's plugin (§8.4) is transport only: the rule and the skill remain
+files `init` writes.
 
 - **Per machine:** `uv tool install git+<kblam repo URL>` puts `kblam` on `PATH`, and the
   OpenRouter key is saved at `~/kblam/jev!.txt` (§9). Nothing else. (Until a published release,
@@ -2144,6 +2148,12 @@ plugin: plugins can't ship rules, and each machine would still need an install s
     written;
   - `CLAUDE.md`: the §8.2 line appended if absent (the file is created if missing); a line that
     starts with it counts as present, since a project may extend the sentence;
+  - when the repository looks like an OpenCode project (a `.opencode/` directory, or
+    `opencode.json` or `opencode.jsonc`) or `--opencode` is given: `.opencode/plugins/kblam.ts`
+    (the §8.4 plugin), `.opencode/skills/kblam-write/SKILL.md` (the same asset as the `.claude`
+    skill), and the §8.2 reading block in `AGENTS.md`, or in `CLAUDE.md` when there is no
+    `AGENTS.md`. A symlinked `AGENTS.md` or `CLAUDE.md` stays a symlink and its target is edited.
+    `--no-opencode` writes none of the three, and no `opencode.json` is changed;
   - the git pre-commit hook at `git rev-parse --git-path hooks/pre-commit` (so `core.hooksPath` is
     honoured), made executable. A different pre-commit already there is not overwritten: `init`
     says so, and exits 1 after writing everything else;
@@ -2153,17 +2163,20 @@ plugin: plugins can't ship rules, and each machine would still need an install s
     full deterministic validation passes, review records present or not; otherwise init reports
     `kept` with the note below.
 
-  With `--update`, the rule, the skill, the hook entries and a kblam pre-commit hook are rewritten
-  to the installed version; otherwise an existing one of those files that differs from the
-  installed version is reported, not overwritten. Finally `init` checks that `kblam` resolves on
-  `PATH` and runs each hook entry's command once, through the shell, with a synthetic input (a
-  Write outside the KB root, and a Stop), reporting whether each answered.
+  With `--update`, the rule, both copies of the skill, the OpenCode plugin and its reading block,
+  the hook entries and a kblam pre-commit hook are rewritten to the installed version (a second
+  `--update` changes nothing); otherwise
+  an existing one of those files that differs from the installed version is reported, not
+  overwritten. Finally `init` checks that `kblam` resolves on `PATH` and runs each hook entry's
+  command once, through the shell, with a synthetic input (a Write outside the KB root, and a
+  Stop), reporting whether each answered.
 - **The source files** ship inside the package as `src/kblam/assets/` (the rule, the skill, the
-  hook entries, the pre-commit script and the `kblam.toml` template), so an installed kblam has
-  them. `.gitattributes` is generated from the configured root. `init` writes files with LF
-  endings. The rule (its `paths` filter and text), the skill and the hook entries write the KB root
-  as the token `{{kb_root}}`; `init` replaces it with the configured `[kb] root` before writing or
-  comparing, so a KB folder with another name gets a rule that loads and text that names it.
+  OpenCode plugin and reading block, the hook entries, the pre-commit script and the `kblam.toml`
+  template), so an installed kblam has them. `.gitattributes` is generated from the configured
+  root. `init` writes files with LF endings. The rule (its `paths` filter and text), the skill and
+  the hook entries write the KB root as the token `{{kb_root}}`; `init` replaces it with the
+  configured `[kb] root` before writing or comparing, so a KB folder with another name gets a rule
+  that loads and text that names it.
   The rule and skill also use `{{review_root}}`, replaced with `[review] root` (§5.2, §9).
 - **Hook entries.** Four handler groups: PreToolUse with matcher `Write|Edit|NotebookEdit`,
   PreToolUse with matcher `Bash|PowerShell`, and Stop and SubagentStop with no matcher. Every
@@ -2179,7 +2192,8 @@ plugin: plugins can't ship rules, and each machine would still need an install s
 **As built.**
 - *Order and output.* First line `kblam init: <repo root>`, then one line per item in this
   order: kblam.toml, findings INDEX.md, review INDEX.md, .gitattributes, .gitignore, rule,
-  skill, settings.json, CLAUDE.md, pre-commit, tree.hash. The config-approved write is silent.
+  skill, settings.json, CLAUDE.md, then the OpenCode plugin, skill copy and reading block when
+  OpenCode is enabled, pre-commit, tree.hash. The config-approved write is silent.
   Each reads `<action> <path> (<note>)`, where action is `created`,
   `updated`, `unchanged`, `kept` (exists and differs; not overwritten) or `refused`. Then the
   `kblam` found on `PATH`, the hook check, and "done. Review the files above and commit them."
@@ -2224,7 +2238,12 @@ plugin: plugins can't ship rules, and each machine would still need an install s
 - *`{{kb_root}}`* is replaced as text in the rule and the skill, and inside the JSON string
   values of the hook entries after parsing.
 
-## 8. Enforcement points (Claude Code and git)
+## 8. Enforcement points (Claude Code, OpenCode and git)
+
+Items 1–3 are Claude Code's hooks; item 4 is the git pre-commit hook, which applies to either
+harness. OpenCode gets the same policy through a project plugin that `kblam init` installs (§8.4):
+its permission hook denies what items 1 and 2 deny, and its idle check is the equivalent of the
+Stop hook in item 3.
 
 Research agents write code and scratch files freely; nothing below touches paths outside
 `findings/`, the review root (§5.2), `.kblam/`, `kblam.toml`, `kblam.resolutions.jsonl` and
@@ -2481,9 +2500,10 @@ exits 0; the decision travels only in the JSON on stdout (desk-hooks H4–H6).
    tell it apart.
 
 4. **git pre-commit** (a POSIX `sh` script that `kblam init` installs): `kblam --root <repo>
-   validate --commit`, with `kblam` from `PATH`. Catches anything written outside Claude Code. If
-   `kblam` is not installed the command fails with 127 and the commit is refused. Any non-zero exit
-   prints "kblam pre-commit: commit refused (kblam validate exit N)." and the skill pointer.
+   validate --commit`, with `kblam` from `PATH`. Catches anything the hooks miss, whichever
+   harness wrote it. If `kblam` is not installed the command fails with 127 and the commit is
+   refused. Any non-zero exit prints "kblam pre-commit: commit refused (kblam validate exit N)."
+   and the skill pointer.
 
    **Configuration changes (user, 2026-09-25).** The deny hooks cannot see every write to
    `kblam.toml` (a `git checkout` of an older version, a script), so `--commit` also compares the
@@ -2744,6 +2764,14 @@ a skill would miss the moments it is for; writing guidance loaded into every rea
   - Old formats: a refusal or Stop note naming `kblam upgrade`, and K1's old-format stamp, are
     settled by running it, then re-reading and acking what it leaves; its output is reported to
     the user, who commits the re-stamped findings and records any prompt ids it prints (§7).
+- **OpenCode.** `kblam init` also writes an OpenCode copy of the skill at
+  `.opencode/skills/kblam-write/SKILL.md` (written from the same asset as the `.claude` one;
+  `--update` refreshes both) and puts a compact reading block, covering the labels, a confirmed
+  challenge's effect on an excerpt, and the rule against rewording, in `AGENTS.md`, or in
+  `CLAUDE.md` when there is no `AGENTS.md`, since OpenCode loads its instructions from those files.
+  The plugin `.opencode/plugins/kblam.ts` is installed alongside them (§8.4). OpenCode discovers
+  `.claude/skills` too; the copy exists so a KB can be used without depending on the Claude Code
+  layout.
 - **Pointers from the tool.** The §8 deny hooks, the Stop hook's block message and every `put`
   refusal end with "Load the kblam-write skill for how to fix this." so an agent reaches the skill at
   the moment it needs it, whatever its description matching does.
@@ -2793,6 +2821,48 @@ approval (Appendix C). A project that must keep its text local removes `[jev.thr
 then sends nothing to the model (§6.4). Titles and claims also go to ollama, which `kblam.toml` may
 place only on the local machine (§9). The logs hold IDs, fingerprints and verdicts, never finding
 text or the key.
+
+### 8.4 OpenCode
+
+OpenCode gets the same enforcement through a project plugin, `.opencode/plugins/kblam.ts`, which
+`kblam init` writes when the repository looks like an OpenCode project, or `--opencode` is given
+(§7.1). The plugin holds no policy: it sends one JSON request per event to `kblam opencode-hook`
+and applies the one JSON answer. That command is the plugin's only caller and always exits 0;
+`kblam.hook.decide_pre_tool` and `decide_stop` decide for both harnesses, so Claude Code's
+`kblam hook` emits exactly the JSON it did before and the two cannot drift apart. Any failure —
+`kblam` missing, a timeout, an answer that is not JSON — allows the action (at idle, blocks
+nothing) and prints a warning (fail open): a hook must never stop an agent's unrelated work (§8).
+The git pre-commit hook (item 4) and the next idle are the backstops.
+
+**Deny.** OpenCode's `permission.evaluate` hook is the PreToolUse equivalent. It maps `edit` (which
+covers edit, write and patch) to each target path and `shell` to each command, and the guards that
+items 1 and 2 describe judge each one. A deny carries kblam's reason and the skill pointer
+(item 6). The protected paths and the writable staging folders are the ones above: a write or
+removal under `findings/`, the review root, `.kblam/` (outside `.kblam/staging/` and
+`.kblam/review-staging/`), `kblam.toml`, `kblam.resolutions.jsonl` or `.git/kblam/` is denied, and
+the two staging folders stay writable. The shell guard parses a command as both PowerShell and Bash
+and denies if either finds a protected write or removal; `KBLAM_OPENCODE_SHELL=powershell` or
+`=bash` narrows it to one dialect. The permission event carries no working directory, so the plugin
+also hooks `execute.before` for the shell tool, whose event does carry one: a relative command is
+resolved against the session directory and the exact command is checked, and a deny throws, which
+refuses the call.
+
+**Idle.** OpenCode's `experimental.idle` hook runs just before a session goes idle and is the Stop
+equivalent. When either root changed outside kblam and the knowledge base fails `kblam validate`,
+or git tracks files under `.kblam/`, kblam blocks and the plugin injects a synthetic message with
+the reason, so the session keeps working. The `.kblam/stop-block` digest (item 3) is the loop
+guard, so a session that cannot fix the tree is released as a stopped Claude Code session is. It
+skips a session with background work (`background.length` above zero) and the internal or
+read-only agents `title`, `summary`, `compaction` and `explore`.
+
+**Subagents.** A child session's idle is checked in the child, and a block there keeps the child
+working; the child hands back by ending its turn, and the orchestrator relays the result. The
+adjudicator gate (item 2) applies as it does under Claude Code: the plugin passes an empty
+`agent_type` for a primary session and the child's agent type otherwise.
+
+**Unchanged.** `kblam.toml` still needs a person's `kblam approve-config` at a terminal, and the
+pre-commit hook (item 4) still runs `validate --commit` on a commit made under either harness.
+`--update` rewrites the plugin as it does the other files kblam owns.
 
 ## 9. Configuration (`kblam.toml`)
 

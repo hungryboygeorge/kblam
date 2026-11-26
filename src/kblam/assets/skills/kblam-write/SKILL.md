@@ -1,13 +1,14 @@
 ---
 name: kblam-write
-description: Add, change or correct a finding in {{kb_root}}/ (the kblam knowledge base), or challenge a source, task a claim or review a use under {{review_root}}/, and handle any kblam refusal - a denied write under {{kb_root}}/, {{review_root}}/ or .kblam/ or to kblam.toml, a kblam put rejection (exit 1, 3 or 4), a Stop hook block, a failing kblam validate or pre-commit, a review or unchecked item, a suspect dependency, a check that kblam recheck reports as failed or not approved (including one `recheck_person_approval = true` leaves to a person), or a K13, K14 or K15 refusal.
+description: Add, change or correct a finding in {{kb_root}}/ (the kblam knowledge base), or challenge a source, task a claim or review a use under {{review_root}}/, and handle any kblam refusal - a denied write under {{kb_root}}/, {{review_root}}/ or .kblam/ or to kblam.toml, a kblam put rejection (exit 1, 3 or 4), a Stop hook or OpenCode idle block, a failing kblam validate or pre-commit, a review or unchecked item, a suspect dependency, a check that kblam recheck reports as failed or not approved (including one `recheck_person_approval = true` leaves to a person), or a K13, K14 or K15 refusal.
 ---
 
 # Writing findings with kblam
 
 `{{kb_root}}/` holds only current facts, one claim per file. `kblam put` is the only way in: a
 Write, Edit or shell write under `{{kb_root}}/` is denied, and one that slips through is caught when
-you stop. Each refusal names the finding and the rule that fired, and what to do.
+you stop (Claude Code's Stop hook) or when the session goes idle (OpenCode's idle check). Each
+refusal names the finding and the rule that fired, and what to do.
 
 `.kblam/` holds kblam's own state (the review items, the verdict cache, the lock and the receipts of
 the review records), and only kblam writes it: a Write, Edit, shell write or removal there is denied.
@@ -325,8 +326,8 @@ Never ack without re-reading.
 
 ## Review items
 
-The write is accepted, but `kblam validate` (and so pre-commit and the Stop hook) fails while the
-item is open:
+The write is accepted, but `kblam validate` (and so pre-commit and the Stop hook or OpenCode idle
+check) fails while the item is open:
 
 - `restates_and_extends`: the new finding restates an existing one and adds detail; move the
   detail into the existing finding (`kblam edit`). It is not raised when either finding lists the
@@ -338,8 +339,8 @@ item is open:
   `depends_on` link on either finding, to a premise you really build on, closes an open
   `restates_and_extends` item on the pair at the next put or a check that names either finding.
 - `low_confidence`: the decision model could not place the pair; read both findings.
-- Reject verdicts that `kblam check`, `kblam audit` or the Stop hook find on findings already in
-  `{{kb_root}}/`.
+- Reject verdicts that `kblam check`, `kblam audit`, the Stop hook or OpenCode's idle check find
+  on findings already in `{{kb_root}}/`.
 - A `same_fact` or `cannot_both_be_true` reject on a pair that was resolved distinct before no
   longer refuses the put: the finding is installed, and an open review item shows the earlier reason
   and each changed finding's claim then and now. `kblam validate` fails until an adjudicator settles
@@ -395,10 +396,11 @@ it was raised by an earlier check, audit or refused put; that is still the item 
 - An item raised again on a pair resolved distinct before shows the earlier reason ("earlier: …
   were resolved as distinct on …") and, for each finding that changed, its claim then and now.
   `kblam items`, `put`, `check`, `audit` and `validate --record` print it; plain `validate` and the
-  Stop hook do not. Compare them. Only if the earlier reason is still true of the claims as they
-  are now, run `kblam resolve R-XXXXXXXX --reaffirm`, which records that reason again, carrying the
-  date it was first recorded (a reaffirmation never nests). Otherwise act on the item, or, if the
-  two state distinct facts for a different reason, resolve it with a new `--distinct` reason.
+  Stop hook or idle check do not. Compare them. Only if the earlier reason is still true of the
+  claims as they are now, run `kblam resolve R-XXXXXXXX --reaffirm`, which records that reason
+  again, carrying the date it was first recorded (a reaffirmation never nests). Otherwise act on
+  the item, or, if the two state distinct facts for a different reason, resolve it with a new
+  `--distinct` reason.
   `--reaffirm` closes only an open review item, of any verdict except a `quantity_conflict`, on a
   pair with an earlier distinct resolution; a `revision` item (one side), a rejected item (its
   finding is not installed) and a pair never resolved distinct are refused, each with the step that
@@ -440,12 +442,17 @@ A failed check means the key number did not reproduce, or the command broke. Rea
 now, or so its `check:` runs what reproduces it. A check that ran past the time limit needs either
 a fix for whatever hangs or, from the user, a higher `recheck_timeout_seconds` in `kblam.toml`.
 
-## Stop hook block
+## Stop hook or OpenCode idle block
 
 `{{kb_root}}/` or `{{review_root}}/` was changed outside kblam and fails `kblam validate`. Fix each
 failure through kblam (`kblam edit`, `kblam put`, `kblam index`, `kblam ack`; a record through the
 command its diagnostic names). A legitimate out-of-band change such as a `git pull` is accepted with
 `kblam validate --record` once the tree is clean.
+
+Claude Code blocks at the Stop hook. OpenCode's idle check blocks the same way, just before the
+session goes idle, and there the block arrives as a synthetic message so the session keeps working.
+Both use `.kblam/stop-block` as the loop guard: a tree that did not change since the last block is
+not blocked again, and a session that cannot fix it is released.
 
 A block, or a refusal from any kblam command, that says git tracks files under `.kblam/` is not
 yours to fix: `.kblam/` is each machine's own state, and a commit that holds it replaces every
@@ -454,13 +461,13 @@ resetting `.kblam/` are their decision.
 
 ## Old formats
 
-A refusal, or a Stop hook note, that says `.kblam/` holds state from before fingerprint v2, and a
-K1 error about an old-format (8-digit) `depends_on` stamp, mean the knowledge base or this machine
-predates kblam's current formats. Run `kblam upgrade`: it asks Jev nothing, and prints what it did.
-It keeps every closed line in the review log and prints, on its own line, any superseded item it
-re-keys while moving the log; the later item keeps the ID and stays open, so send that one with the
-rest. It re-stamps each old stamp whose target is unchanged; one it leaves means the target changed
-since: re-read the target, then `kblam ack`.
+A refusal, or a Stop hook or idle-check note, that says `.kblam/` holds state from before
+fingerprint v2, and a K1 error about an old-format (8-digit) `depends_on` stamp, mean the knowledge
+base or this machine predates kblam's current formats. Run `kblam upgrade`: it asks Jev nothing,
+and prints what it did. It keeps every closed line in the review log and prints, on its own line,
+any superseded item it re-keys while moving the log; the later item keeps the ID and stays open, so
+send that one with the rest. It re-stamps each old stamp whose target is unchanged; one it leaves
+means the target changed since: re-read the target, then `kblam ack`.
 Tell the user what it printed: the re-stamped findings are committed once, each other machine runs
 `kblam upgrade` for its own state, and any prompt ids it prints are theirs to record in
 `kblam.toml`.

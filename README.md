@@ -151,14 +151,15 @@ and the finding is replaced in place. SPEC.md §4 and the installed skill descri
 | `kblam prompt-id` | Print the ids of this project's Jev question wording, the whole and each question's own. |
 | `kblam jev-smoke` | Ask Jev one synthetic pair and one question, as a live check of the key and endpoint. |
 | `kblam --version` | Print the installed version, and the commit it was built from when its metadata records one (`kblam 0.1.0 (abd7a558a8f9)`; an editable install prints just `kblam 0.1.0`). |
-| `kblam init [--update]` | Set up the current git repository. |
+| `kblam init [--opencode\|--no-opencode] [--update]` | Set up the current git repository; `--opencode` forces the OpenCode files, `--no-opencode` leaves them out, `--update` refreshes the files kblam owns. |
+| `kblam opencode-hook` | The OpenCode plugin's entry point, not meant to be run by hand. |
 
 `kblam hook <event>` is the entry point for the Claude Code hooks and is not meant to be run by
-hand. The exit status is 0 on success; 1 when kblam refuses (validation errors, open items, a
-request it will not carry out, Jev unavailable, or `.kblam/` state that git tracks or that
-`kblam upgrade` has not migrated yet); 2 when there is no usable `kblam.toml` or the
-arguments are wrong; 3 when another kblam write held the lock for too long, so retry; and 4 when Jev
-or a quantity conflict rejected a `put`.
+hand; `kblam opencode-hook` is the same for the OpenCode plugin. The exit status is 0 on success; 1
+when kblam refuses (validation errors, open items, a request it will not carry out, Jev
+unavailable, or `.kblam/` state that git tracks or that `kblam upgrade` has not migrated yet); 2
+when there is no usable `kblam.toml` or the arguments are wrong; 3 when another kblam write held
+the lock for too long, so retry; and 4 when Jev or a quantity conflict rejected a `put`.
 
 ### Review items, and running without Jev
 
@@ -201,11 +202,12 @@ so.
 
 kblam records a digest of `findings/` and `research-review/` in `.kblam/tree.hash` after each of its
 own writes. A change that arrives any other way, such as a `git pull` or a branch checkout, leaves
-the digest stale, and the Stop hook then validates the tree every time an agent stops. Run
-`kblam validate --record` to accept the change: it Jev-checks the findings that changed, validates,
-and records the new digest if everything is clean. On a new clone, where there is no digest yet, it
-asks Jev nothing: the findings are accepted as committed, and kblam starts its list of review record
-IDs from the records present, so that it can report one that later goes missing.
+the digest stale, and the Stop hook then validates the tree every time an agent stops (in OpenCode,
+every time a session goes idle). Run `kblam validate --record` to accept the change: it Jev-checks
+the findings that changed, validates, and records the new digest if everything is clean. On a new
+clone, where there is no digest yet, it asks Jev nothing: the findings are accepted as committed,
+and kblam starts its list of review record IDs from the records present, so that it can report one
+that later goes missing.
 
 ### Upgrading from an older kblam
 
@@ -265,14 +267,17 @@ command: agents find findings through the generated `findings/INDEX.md` and thei
 tools. Nor is it a wiki that keeps each page's history on the page. A claim that turns out wrong is
 rewritten, and its earlier versions survive only in git history.
 
-The parts that act while an agent works are built for Claude Code: hooks that deny direct writes to
-the knowledge base, a Stop hook that validates anything that got past them, a rule for reading
-findings and a skill for writing them. With any other agent, `kblam put` still refuses a bad write
-and the git pre-commit hook still refuses a commit while `kblam validate` fails, but nothing stops a
-direct write under `findings/` or `research-review/`, and Jev does not compare a finding written
-that way with the others unless someone runs `kblam check`. Such an agent also has to be pointed at
-the rule and the skill that `kblam init` installs under `.claude/`, since only Claude Code loads
-them by itself.
+The parts that act while an agent works run under Claude Code and OpenCode. Claude Code gets hooks
+that deny direct writes to the knowledge base, a Stop hook that validates anything that got past
+them, a rule for reading findings and a skill for writing them. OpenCode gets the same deny and
+idle protections from what `kblam init` writes: a project plugin that refuses the same writes and
+commands, and an idle check that blocks a session while the knowledge base fails `kblam validate`;
+a reading block goes into `AGENTS.md` (or `CLAUDE.md`), and the skill is copied under
+`.opencode/skills/`. With any other agent, `kblam put` still refuses a bad write and the git
+pre-commit hook still refuses a commit while `kblam validate` fails, but nothing stops a direct
+write under `findings/` or `research-review/`, and Jev does not compare a finding written that way
+with the others unless someone runs `kblam check`. Such an agent also has to be pointed at the rule
+and the skill that `kblam init` installs, since nothing loads them by itself.
 
 By default, each `kblam put` sends the claim paragraph and scope of the new finding, and of up to
 30 similar existing findings, to the model `kblam.toml` names (Liquid d1.2-ultra, from Liquid AI,
@@ -312,6 +317,13 @@ is in place, and on exit 1 the report says what went wrong. For example, an exis
 hook that is not kblam's is left alone, and the report says to run
 `kblam --root <repo> validate --commit` from it or to replace it with kblam's.
 
+OpenCode needs nothing more. `kblam init` detects a project with a `.opencode/` folder or an
+`opencode.json` or `opencode.jsonc`, and writes the plugin `.opencode/plugins/kblam.ts`, a copy of
+the writing skill at `.opencode/skills/kblam-write/SKILL.md`, and a short reading block in
+`AGENTS.md` (or in `CLAUDE.md` when there is no `AGENTS.md`). `--opencode` writes them in a
+repository without those markers, and `--no-opencode` leaves them out; `kblam init --update`
+refreshes them. The plugin only talks to `kblam opencode-hook`, so `opencode.json` needs no change.
+
 Then `[kb] scopes` in `kblam.toml` needs to name the products, versions or components the project's
 findings apply to. Once the hooks are active they deny agents any edit to `kblam.toml`, since it
 also decides where the API key goes, so propose the scopes and let your user write them. Your
@@ -342,22 +354,25 @@ helpers are not implemented yet, so the splitting is done by hand or by an agent
 If you are working in a project whose findings kblam manages, the rule and the skill installed in
 that project are your instructions, and this README is only background. The project's
 `.claude/rules/kblam-findings.md` loads when you open a finding, and the `kblam-write` skill covers
-writing one; if you have no Skill tool, read `.claude/skills/kblam-write/SKILL.md` as a file. The
-essentials are these. Never write under `findings/` or `research-review/`, under `.kblam/` outside
-`.kblam/staging/` and `.kblam/review-staging/`, or to `kblam.resolutions.jsonl` yourself: the hooks
-deny it, and the Stop hook catches what they miss under `findings/` and `research-review/`. Add or
-change a finding with `kblam new` or `kblam edit`, edit the staged copy, and `kblam put` it. When a
-put is rejected as a duplicate or a conflict, edit the existing finding it names instead of
+writing one; if you have no Skill tool, read `.claude/skills/kblam-write/SKILL.md` as a file. Under
+OpenCode the reading block is in `AGENTS.md` (or `CLAUDE.md` when there is no `AGENTS.md`), and the
+skill is also at `.opencode/skills/kblam-write/SKILL.md`. The essentials are these. Never write
+under `findings/` or `research-review/`, under `.kblam/` outside `.kblam/staging/` and
+`.kblam/review-staging/`, or to `kblam.resolutions.jsonl` yourself: the hooks deny it, and the Stop
+hook (OpenCode's idle check) catches what they miss under `findings/` and `research-review/`. Add
+or change a finding with `kblam new` or `kblam edit`, edit the staged copy, and `kblam put` it.
+When a put is rejected as a duplicate or a conflict, edit the existing finding it names instead of
 rewording yours until it passes. Send the IDs of review and rejected items that your writes raise to
 the coordinator, or to the librarian if there is one, and carry on rather than resolving them
 yourself. Never edit `kblam.toml` either, and never try to approve a change to it; if you need one,
 such as a new scope, ask your user. Treat `kblam validate` as the only evidence that the knowledge
 base is clean, including after your own work.
 
-Outside Claude Code the hooks do not run, so nothing stops a direct write under `findings/` or
-`research-review/` until the pre-commit hook runs `kblam validate`, and that does not ask Jev. Write
-through `kblam put` all the same. If `kblam` is not on your PATH, it has to be installed as
-described under installation before you write a finding.
+Under Claude Code and OpenCode the hooks above run; under any other harness they do not, so
+nothing stops a direct write under `findings/` or `research-review/` until the pre-commit hook runs
+`kblam validate`, and that does not ask Jev. Write through `kblam put` all the same. If `kblam` is
+not on your PATH, it has to be installed as described under installation before you write a
+finding.
 
 #### Review records
 

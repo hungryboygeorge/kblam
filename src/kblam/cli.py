@@ -1211,10 +1211,12 @@ def build_parser() -> argparse.ArgumentParser:
                        help="OpenCode plugin entry point: reads one JSON request on stdin")
     p = sub.add_parser("init", help="set up the git repository containing the current directory for kblam: "
                                     "kblam.toml, INDEX.md, .gitattributes, .gitignore, the Claude Code rule, "
-                                    "skill and hooks, CLAUDE.md and the git pre-commit hook")
+                                    "skill and hooks, CLAUDE.md, the OpenCode files when in use, and the git "
+                                    "pre-commit hook")
     p.add_argument("--update", action="store_true",
-                   help="rewrite the rule, the skill, the hook entries and a kblam pre-commit hook to the "
-                        "installed version (kblam.toml is never overwritten)")
+                   help="rewrite the rule, the skill copies, the hook entries, the OpenCode plugin and reading "
+                        "block, and a kblam pre-commit hook to the installed version (kblam.toml is never "
+                        "overwritten)")
     group = p.add_mutually_exclusive_group()
     group.add_argument("--opencode", dest="opencode", action="store_true", default=None,
                        help="write the OpenCode plugin, skill copy and reading block even when the repository "
