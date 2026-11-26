@@ -214,20 +214,29 @@ def _stray_message(view, reader, path: str, registered: set[str] | None,
 
 def _index_issues(view, reader) -> list[Issue]:
     """The review index (SPEC §5.2.4 K13, §5.2.5), as K7: missing, or not byte-identical to what
-    `kblam review index` generates. A review root that does not exist has no index to keep."""
+    `kblam review index` generates. A review root that does not exist has no index to keep; under
+    `validate --commit` the commit's index decides whether the review root exists in it, not the working
+    tree (an untracked record's folder makes the disk directory, but not the commit)."""
     path = view.review_index_path
     if path in view.review_symlinks:
         return []                                   # the symlink check already reports this path
-    if not view.review_files and not view.cfg.review_path.is_dir():
+    if not view.review_files and (view.from_index or not view.cfg.review_path.is_dir()):
         return []
     if path not in view.review_files:
         message = "INDEX.md is missing; run kblam review index"
+        if view.from_index:
+            message += f", then git add {path} (this commit validates the index, not the working tree)"
         if _write_refusal(view, reader) is not None:
             message = f"INDEX.md is missing; {WRITE_GATE_FIX}"
         return [Issue(path, 0, "K13", message, "error", "")]
     if view.review_files[path] != generate_review_index(view):
-        recovery = (WRITE_GATE_FIX if _write_refusal(view, reader) is not None
-                    else "Run kblam review index to regenerate it")
+        if _write_refusal(view, reader) is not None:
+            recovery = WRITE_GATE_FIX
+        elif view.from_index:
+            recovery = (f"Run kblam review index, then git add {path} (this commit validates the index, "
+                        f"not the working tree)")
+        else:
+            recovery = "Run kblam review index to regenerate it"
         return [Issue(
             path, 0, "K13",
             f"INDEX.md differs from the generated review index; it is never edited by hand. {recovery}",
@@ -299,17 +308,33 @@ def _reads_as_its_name(rec: Record) -> bool:
 
 def _registry_issues(view, present: set[str], registered: set[str] | None) -> list[Issue]:
     """Every registered ID is present (SPEC §5.2.6): the message names the root the record is missing
-    from, and the path is the canonical path the record should have."""
+    from, and the path is the canonical path the record should have.
+
+    Under `validate --commit` the commit's index is what is validated, so a record another agent has
+    written on the working tree but staged neither now nor in HEAD is not this commit's record to
+    report: its ID is registered on this machine, and the commit neither adds nor deletes it. A record
+    HEAD holds but the index dropped (a staged deletion) still gets the error, as does one absent
+    everywhere."""
     issues = []
     for rec_id in sorted((registered or set()) - present):
         folder = records.KINDS.get(rec_id.rsplit("-", 1)[0], "")
         path = f"{view.cfg.review_dir}/{(folder + '/') if folder else ''}{rec_id}.yaml"
+        if view.from_index and _uncommitted_on_disk(view, path):
+            continue
         issues.append(Issue(
             path, 0, "K13",
             f"{rec_id} is missing from {view.cfg.review_dir}/; records are never deleted or renamed; "
             + records.restore_step(path, partial(committed_record, view.cfg)),
             "error", rec_id))
     return issues
+
+
+def _uncommitted_on_disk(view, path: str) -> bool:
+    """Whether `path` is a record file of the working tree that is in neither the index nor HEAD: another
+    agent's uncommitted record, which this commit does not touch."""
+    if view.index is None or not (view.cfg.repo_root / path).is_file():
+        return False
+    return view.index.path(path) is None and not view.index.in_head(path)
 
 
 # --- per-record checks --------------------------------------------------------------------------

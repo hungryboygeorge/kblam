@@ -64,16 +64,23 @@ def test_task_and_allocation_receipt_use_v2_with_the_configured_scope_separator(
     assert data["claim_fingerprint"] == receipt["claim_fingerprint"] == expected
 
 
-def test_validate_commit_refuses_review_files_not_held_in_the_commit(gkb, capsys):
+def test_validate_commit_ignores_review_files_not_held_in_the_commit(gkb, capsys):
+    """The commit holds no review root, so a hand-written INDEX.md the working tree keeps is ignored: it is
+    named in the note, not validated. Staging a review file makes the commit's review root exist, and then
+    the index it holds must be the generated one."""
     gkb.write("research-review/INDEX.md", "not a generated index\n")
     capsys.readouterr()
 
-    assert cli.main(["--root", str(gkb.root), "validate", "--commit"]) == 1
-
+    assert cli.main(["--root", str(gkb.root), "validate", "--commit"]) == 0
     out = capsys.readouterr().out
-    assert "K13" in out
-    assert "this commit does not hold the files under research-review/ as they are on disk" in out
-    assert "research-review/INDEX.md (untracked)" in out
+    assert "K13" not in out
+    assert "these worktree changes are not in it: research-review/INDEX.md." in out
+
+    git(gkb, "add", "research-review/INDEX.md")
+    assert cli.main(["--root", str(gkb.root), "validate", "--commit"]) == 1
+    out = capsys.readouterr().out
+    assert "K13" in out and "INDEX.md differs from the generated review index" in out
+    assert "Run kblam review index, then git add research-review/INDEX.md" in out
 
 
 def test_stop_does_not_validate_a_forged_registry_while_git_tracks_state(gkb, capsys):

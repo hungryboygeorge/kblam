@@ -772,8 +772,8 @@ def _history_versions(cfg: Config, file_id: str):
             commit = header.group(1), header.group(2).decode("ascii")
         elif commit and FILENAME_RE.match(token.rsplit(b"/", 1)[-1].decode("utf-8", "replace")):
             versions.append((commit[0], commit[1], token))
-    blobs = _blobs(cfg, [full + b":" + path for full, _short, path in versions])
-    for (_full, short, path), raw in zip(versions, blobs):
+    read = blobs(cfg, [full + b":" + path for full, _short, path in versions])
+    for (_full, short, path), raw in zip(versions, read):
         if raw is None:
             continue  # the path was removed in that commit
         yield short, parse_finding(path.decode("utf-8", "replace"), raw)
@@ -808,8 +808,9 @@ def claim_at_state(cfg: Config, finding_id_or_target: str | Finding, state_hash:
     return None
 
 
-def _blobs(cfg: Config, specs: list[bytes]) -> list[bytes | None]:
-    """The blob each `<commit>:<path>` names, or None where there is none, from one `git cat-file --batch`."""
+def blobs(cfg: Config, specs: list[bytes]) -> list[bytes | None]:
+    """The blob each `<commit>:<path>` or object ID names, or None where there is none, from one
+    `git cat-file --batch`."""
     if not specs:
         return []
     out = _git(cfg, "cat-file", "--batch", stdin=b"".join(spec + b"\n" for spec in specs))

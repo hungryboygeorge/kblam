@@ -663,6 +663,38 @@ def test_a_registered_id_without_a_record_is_an_error(kb):
          "claim-task-0002 is missing from research-review/; " + gone.format(path=f"{REVIEW}/tasks/claim-task-0002.yaml"))]
 
 
+def test_a_record_another_agent_has_not_staged_is_not_missing_from_the_commit(gkb):
+    """A1: another agent's record is on the working tree and its ID is in this machine's registry, but
+    the commit neither adds nor deletes it, so it is not a record the commit drops."""
+    from kblam import registry
+    from kblam.view import load_commit_view
+
+    record = f"{REVIEW}/challenges/source-challenge-0001.yaml"
+    gkb.write(record, record_text("source-challenge"))
+    registry.write_ids(gkb.cfg, {"source-challenge-0001"})
+    view = load_commit_view(gkb.cfg)
+    issues = k13(view, SourceReader(gkb.cfg, view))
+    assert [i for i in issues if "is missing from research-review/" in i.message] == []
+
+
+def test_a_record_the_commit_drops_is_still_a_missing_record(gkb):
+    """The commit holds the record in HEAD and the index no longer does: a staged deletion keeps K13's
+    error, whatever the working tree still has."""
+    from kblam import registry
+    from kblam.view import load_commit_view
+
+    record = f"{REVIEW}/challenges/source-challenge-0001.yaml"
+    gkb.write(record, record_text("source-challenge"))
+    commit(gkb, "a record")
+    registry.write_ids(gkb.cfg, {"source-challenge-0001"})
+    git(gkb, "rm", "-q", record)
+    view = load_commit_view(gkb.cfg)
+    issues = k13(view, SourceReader(gkb.cfg, view))
+    missing = [i for i in issues if "is missing from research-review/" in i.message]
+    assert [i.owner for i in missing] == ["source-challenge-0001"]
+    assert "restore the record's file from git" in missing[0].message
+
+
 def test_two_records_that_claim_one_id_are_an_error_on_each(kb):
     """`id` matches the filename (schema_issues) and IDs are unique (K13): the ID is the filename's, and a
     file whose data claims another record's ID is a second claim of it."""

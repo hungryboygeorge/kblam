@@ -313,7 +313,7 @@ def k2_references(view: KBView) -> list[Issue]:
             for i, item in enumerate(evidence):
                 if not isinstance(item, str):
                     continue
-                full, problem = _repo_path(view, item)
+                _full, problem = _repo_path(view, item)
                 if problem:
                     issues.append(_issue("K2", f, f.item_line("evidence", i), f"evidence path {item} {problem}"))
                 elif not _under(item, allowed):
@@ -322,7 +322,7 @@ def k2_references(view: KBView) -> list[Issue]:
                         f"evidence path {item} is not under {where}; cite evidence that lies there, relative "
                         f"to the repository root",
                     ))
-                elif not full.exists():
+                elif not view.has_path(item):
                     issues.append(_issue(
                         "K2", f, f.item_line("evidence", i),
                         f"evidence path {item} does not exist; cite a file or folder that exists, "
@@ -598,12 +598,19 @@ def k6_length(view: KBView) -> list[Issue]:
 def k7_index(view: KBView) -> list[Issue]:
     path = view.index_path
     if path not in view.files:
-        return [Issue(path, 0, "K7", "INDEX.md is missing; run kblam index")]
+        message = "INDEX.md is missing; run kblam index"
+        if view.from_index:
+            message += f", then git add {path} (this commit validates the index, not the working tree)"
+        return [Issue(path, 0, "K7", message)]
     if view.files[path] != generate_index(view):
+        if view.from_index:
+            recovery = (f"Run kblam index, then git add {path}: this commit validates the index, so the "
+                        f"commit holds only what is staged")
+        else:
+            recovery = "Run kblam index to regenerate it"
         return [Issue(
             path, 0, "K7",
-            "INDEX.md differs from the generated index; it is never edited by hand. Run kblam index "
-            "to regenerate it",
+            f"INDEX.md differs from the generated index; it is never edited by hand. {recovery}",
         )]
     return []
 

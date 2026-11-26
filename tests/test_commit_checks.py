@@ -1,8 +1,9 @@
-"""SPEC §8 item 4, "What is validated": `kblam validate --commit` checks the commit being made. Files
-under the KB root must be staged as they are on disk, open items block only commits to the KB, committed
-evidence is immutable, untracked evidence gets a warning, and the staged kblam.resolutions.jsonl must
-parse. Real git repositories under tmp_path, isolated from system and global git config (the gkb fixture
-of test_approval); nothing here touches the network."""
+"""SPEC §8 item 4, "What is validated": `kblam validate --commit` checks the commit being made. kblam
+validates the index, not the working tree, so another agent's unstaged files are named in one note and do
+not refuse the commit; open items block only commits to the KB, committed evidence is immutable, untracked
+evidence gets a warning, and the staged kblam.resolutions.jsonl must parse. Real git repositories under
+tmp_path, isolated from system and global git config (the gkb fixture of test_approval); nothing here
+touches the network."""
 
 from __future__ import annotations
 
@@ -14,12 +15,14 @@ import sys
 
 import pytest
 
-from kblam import approval
+from kblam import approval, registry
 from kblam.finding import fingerprint
 from kblam.review import ReviewItem, save_items
-from kblam.view import load_view
+from kblam.review_index import generate_review_index
+from kblam.treehash import read_recorded, tree_digest_v2
+from kblam.view import KBView, load_commit_view, load_view
 
-from conftest import finding_text
+from conftest import finding_text, record_text
 from test_approval import commit, git, gkb, run  # noqa: F401 (gkb is a fixture)
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
@@ -65,28 +68,34 @@ def test_a_commit_that_holds_the_kb_as_it_is_on_disk_passes(gkb, capsys):
     assert code == 0 and "kblam validate: OK (1 findings)" in out and "warning" not in out
 
 
-def test_unstaged_or_untracked_files_under_the_kb_root_refuse_the_commit(gkb, capsys):
+def test_a_finding_left_on_disk_is_a_note_and_its_stale_index_is_refused(gkb, capsys):
+    """The commit validates the index, so a finding only on disk is named in one note and not validated.
+    Its put also rewrote findings/INDEX.md, and the commit holds the old index: K7 refuses until both
+    are staged."""
     put(gkb, capsys, "F-0001", "motor", CLAIM_A)
     git(gkb, "add", "findings/INDEX.md")  # the index without the finding it lists: part of a put
     code, out = validate_commit(gkb, capsys)
     assert code == 1
-    assert ("kblam validate: this commit does not hold the files under findings/ as they are on disk: "
-            "findings/calibration/F-0001-motor.md (untracked). kblam validates the files on disk, so the commit "
-            "must hold them as they are: stage them (git add findings/) or discard those changes, then commit "
-            "again") in out
-    assert "1 problem(s) with the commit being made" in out
+    assert ("K7 findings/INDEX.md: INDEX.md differs from the generated index; it is never edited by hand. "
+            "Run kblam index, then git add findings/INDEX.md: this commit validates the index, so the commit "
+            "holds only what is staged") in out
+    assert ("kblam validate: note: this commit validates the index, not the working tree; these worktree "
+            "changes are not in it: findings/calibration/F-0001-motor.md. Stage the ones the commit needs "
+            "(git add <path>), or leave them for another commit.") in out
+    assert "1 error(s) in findings/" in out
 
     git(gkb, "add", "-A")
-    assert validate_commit(gkb, capsys)[0] == 0
+    assert validate_commit(gkb, capsys) == (0, "kblam validate: OK (1 findings)\n")
     commit(gkb)
     path = gkb.findings / "calibration" / "F-0001-motor.md"
     path.write_text(path.read_text(encoding="utf-8").replace("2026-09-22", "2026-09-23"), encoding="utf-8")
     code, out = validate_commit(gkb, capsys)
-    assert code == 1 and "findings/calibration/F-0001-motor.md (modified, not staged)" in out
+    assert code == 0  # the commit holds the staged bytes; the worktree edit is named, not validated
+    assert ("these worktree changes are not in it: findings/calibration/F-0001-motor.md.") in out
 
 
 def test_a_staged_rename_is_read_as_one_entry(gkb, capsys):
-    """`git status -z` gives a rename two paths; the entry after it is read as its own."""
+    """`git status -z` gives a rename two paths; the note reads the new one, and the index holds it."""
     gkb.write("findings/calibration/notes.md", "scratch\n")
     commit(gkb, "a stray file (K8), committed with --no-verify")
     git(gkb, "mv", "findings/calibration/notes.md", "findings/calibration/notes-2.md")
@@ -94,14 +103,262 @@ def test_a_staged_rename_is_read_as_one_entry(gkb, capsys):
     gkb.write("findings/calibration/other.md", "untracked\n")
     code, out = validate_commit(gkb, capsys)
     assert code == 1
-    assert ("as they are on disk: findings/calibration/notes-2.md (modified, not staged), "
-            "findings/calibration/other.md (untracked). kblam validates") in out
+    assert "K8 findings/calibration/notes-2.md:" in out
+    assert ("these worktree changes are not in it: findings/calibration/notes-2.md, "
+            "findings/calibration/other.md.") in out
+    assert "findings/calibration/notes.md (" not in out  # the rename's old path is not a change of its own
 
 
 def test_changes_outside_the_kb_root_may_stay_unstaged(gkb, capsys):
     gkb.write("notes/plan.md", "untracked scratch\n")
     gkb.write("evidence/2026-09-22-ratio/new.txt", "an evidence file not yet added\n")
     assert validate_commit(gkb, capsys)[0] == 0
+
+
+# --- the index, not the working tree ------------------------------------------------------------------
+
+
+def staged_review_index(gkb, *paths: str) -> str:
+    """Write the review index as the commit holding only the records at `paths` would generate it, for
+    fixture setup: `kblam review index` reads the disk, which may hold another agent's records too."""
+    review_files = {path: (gkb.root / path).read_bytes() for path in paths}
+    view = KBView(cfg=gkb.cfg, files={}, review_files=review_files)
+    index = f"{gkb.cfg.review_dir}/INDEX.md"
+    gkb.write(index, generate_review_index(view))
+    return index
+
+
+def test_an_unrelated_untracked_record_does_not_refuse_the_commit(gkb, capsys):
+    """Two agents: one stages its finding, the other leaves a review record untracked. The commit holds no
+    review root, so it needs no review index, and the registry's ID for the untracked record is not a
+    missing record of this commit. A plain validate still sees the disk."""
+    put(gkb, capsys, "F-0001", "motor", CLAIM_A)
+    commit(gkb, "F-0001")
+
+    record = "research-review/challenges/source-challenge-0001.yaml"
+    gkb.write(record, record_text("source-challenge"))
+    registry.write_ids(gkb.cfg, {"source-challenge-0001"})
+    gkb.add("F-0002", "tray", CLAIM_B, topic="tray")
+    git(gkb, "add", "findings")
+
+    code, out = validate_commit(gkb, capsys)
+    assert code == 0, out
+    assert ("kblam validate: note: this commit validates the index, not the working tree; these worktree "
+            "changes are not in it: research-review/challenges/source-challenge-0001.yaml. Stage the ones "
+            "the commit needs (git add <path>), or leave them for another commit.") in out
+    assert "K13" not in out and "source-challenge-0001 is missing" not in out
+
+    code, out = run(gkb, capsys, "validate")[:2]
+    assert code == 1 and record in out  # the disk's record still fails a plain validate
+
+
+def test_a_record_alone_is_committed_while_unrelated_findings_are_uncommitted(gkb, capsys):
+    """A record of one unit goes alone. An unrelated finding with an open unchecked item is absent from
+    the commit's tree, so the item closes against it; a claim task on another finding is not in the
+    commit at all."""
+    gkb.add("F-0001", "motor", CLAIM_A)
+    gkb.add("F-0002", "tray", CLAIM_B, topic="tray")
+    open_unchecked_item(gkb, "F-0001")
+    gkb.write("research-review/tasks/claim-task-0001.yaml", record_text("claim-task"))
+    record = "research-review/challenges/source-challenge-0001.yaml"
+    gkb.write(record, record_text("source-challenge"))
+    registry.write_ids(gkb.cfg, {"claim-task-0001", "source-challenge-0001"})
+    index = staged_review_index(gkb, record)
+    git(gkb, "add", record, index)
+
+    code, out = validate_commit(gkb, capsys)
+    assert code == 0, out
+    assert ("these worktree changes are not in it: findings/INDEX.md, findings/calibration/F-0001-motor.md, "
+            "findings/tray/F-0002-tray.md, research-review/tasks/claim-task-0001.yaml.") in out
+    assert "missing from research-review/" not in out
+
+
+def test_a_findings_index_left_unstaged_is_refused_naming_it(gkb, capsys):
+    """The commit holds the old findings/INDEX.md, which does not list the staged finding: K7 refuses, and
+    its step stages the index rather than rewriting the disk file and leaving the commit stale."""
+    put(gkb, capsys, "F-0001", "motor", CLAIM_A)
+    git(gkb, "add", "findings/calibration/F-0001-motor.md")
+    code, out = validate_commit(gkb, capsys)
+    assert code == 1
+    assert ("K7 findings/INDEX.md: INDEX.md differs from the generated index; it is never edited by hand. "
+            "Run kblam index, then git add findings/INDEX.md: this commit validates the index, so the commit "
+            "holds only what is staged") in out
+    assert ("these worktree changes are not in it: findings/INDEX.md.") in out
+
+    git(gkb, "add", "findings/INDEX.md")
+    assert validate_commit(gkb, capsys)[0] == 0
+
+
+def test_a_review_index_left_unstaged_is_refused_naming_it(gkb, capsys):
+    record = "research-review/challenges/source-challenge-0001.yaml"
+    gkb.write(record, record_text("source-challenge"))
+    gkb.write("research-review/INDEX.md", generate_review_index(load_view(gkb.cfg)))
+    git(gkb, "add", record)
+    code, out = validate_commit(gkb, capsys)
+    assert code == 1
+    assert ("K13 research-review/INDEX.md: INDEX.md is missing; run kblam review index, then git add "
+            "research-review/INDEX.md (this commit validates the index, not the working tree)") in out
+    assert ("these worktree changes are not in it: research-review/INDEX.md.") in out
+
+    git(gkb, "add", "research-review/INDEX.md")
+    assert validate_commit(gkb, capsys)[0] == 0
+
+
+def test_a_staged_path_modified_again_in_the_worktree_is_allowed(gkb, capsys):
+    """The commit holds the staged bytes, which validate; the later worktree edit is named in the note."""
+    put(gkb, capsys, "F-0001", "motor", CLAIM_A)
+    commit(gkb, "F-0001")
+    path = gkb.findings / "calibration" / "F-0001-motor.md"
+    staged = path.read_bytes() + b"\nA sentence staged in this commit.\n"
+    path.write_bytes(staged)
+    git(gkb, "add", "findings/calibration/F-0001-motor.md")
+    path.write_bytes(staged + b"\nA later sentence that stays in the worktree.\n")
+
+    code, out = validate_commit(gkb, capsys)
+    assert code == 0, out
+    assert ("kblam validate: note: this commit validates the index, not the working tree; these worktree "
+            "changes are not in it: findings/calibration/F-0001-motor.md. Stage the ones the commit needs "
+            "(git add <path>), or leave them for another commit.") in out
+
+
+def test_a_staged_deletion_is_what_the_commit_holds_not_a_disk_remnant(gkb, capsys):
+    """The commit drops the evidence path, whatever the working tree keeps: K2 fails here as it would on
+    a clone, and the note names the remnant."""
+    put(gkb, capsys, "F-0001", "motor", CLAIM_A, evidence="[evidence/2026-09-22-ratio/log.txt]")
+    commit(gkb, "F-0001")
+    git(gkb, "rm", "-q", "--cached", "evidence/2026-09-22-ratio/log.txt")
+    assert (gkb.root / EVIDENCE / "log.txt").is_file()
+
+    code, out = validate_commit(gkb, capsys)
+    assert code == 1
+    assert ("K2 findings/calibration/F-0001-motor.md:7: evidence path evidence/2026-09-22-ratio/log.txt does "
+            "not exist") in out
+    assert "this commit changes evidence the last commit holds" in out  # the commit deletes committed evidence
+
+
+def test_a_staged_verbatim_source_deletion_is_read_from_the_index(gkb, capsys):
+    """K10's source read uses the commit's view too: the store drops the file even though the disk keeps
+    it, so the excerpt is no longer verbatim here, as on a clone."""
+    gkb.write("vendor/spec.txt", "Line one.\n")
+    put(gkb, capsys, "F-0001", "motor", CLAIM_A,
+        body="<!-- verbatim: vendor/spec.txt:1 -->\n> Line one.")
+    commit(gkb, "F-0001")
+    git(gkb, "rm", "-q", "--cached", "vendor/spec.txt")
+    assert (gkb.root / "vendor/spec.txt").is_file()
+
+    code, out = validate_commit(gkb, capsys)
+    assert code == 1
+    assert "verbatim source vendor/spec.txt does not exist" in out
+    assert "is not tracked by git" in out  # the working tree still holds it, so the citation warning names it
+
+
+def test_git_commit_a_s_temporary_index_is_the_view(gkb, capsys, monkeypatch, tmp_path):
+    """`git commit -a` hands the pre-commit hook a temporary index in GIT_INDEX_FILE. The view is that
+    index: here it holds a second version of the finding while the worktree holds the first, which is
+    named in the note and not validated."""
+    put(gkb, capsys, "F-0001", "motor", CLAIM_A)
+    commit(gkb, "F-0001")
+    path = gkb.findings / "calibration" / "F-0001-motor.md"
+    first = path.read_bytes()
+    second = first + b"\nA sentence only the temporary index holds.\n"
+    temp_index = tmp_path / "temporary-index"
+    temp_index.write_bytes((gkb.root / ".git" / "index").read_bytes())
+
+    path.write_bytes(second)
+    staged = subprocess.run(["git", "add", "findings/calibration/F-0001-motor.md"], cwd=gkb.root,
+                            capture_output=True, env={**os.environ, "GIT_INDEX_FILE": str(temp_index)})
+    assert staged.returncode == 0, staged.stderr
+    path.write_bytes(first)
+
+    monkeypatch.setenv("GIT_INDEX_FILE", str(temp_index))
+    code, out = validate_commit(gkb, capsys)
+    assert code == 0, out
+    assert ("these worktree changes are not in it: findings/calibration/F-0001-motor.md.") in out
+
+    monkeypatch.delenv("GIT_INDEX_FILE")
+    assert "note:" not in validate_commit(gkb, capsys)[1]  # the real index holds the worktree's bytes
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a symlink")
+def test_a_symlinked_finding_in_the_index_is_refused(gkb, capsys):
+    """A finding must be a regular file: the index's symlink bytes are the link target's text, and a K1
+    parse error would not say what to do."""
+    gkb.write("findings/calibration/F-0001-motor.md", finding_text("F-0001", CLAIM_A))
+    link = gkb.findings / "calibration" / "F-0002-link.md"
+    os.symlink("F-0001-motor.md", link)
+    git(gkb, "add", "findings/calibration/F-0002-link.md")
+
+    code, out = validate_commit(gkb, capsys)
+    assert code == 1
+    assert ("findings/calibration/F-0002-link.md is a symbolic link in the index: a finding must be a "
+            "regular file committed in this repository") in out
+    assert "git rm --cached findings/calibration/F-0002-link.md" in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a symlink")
+def test_a_symlinked_review_record_is_flagged_not_parsed(gkb, capsys):
+    gkb.write("research-review/challenges/source-challenge-0001.yaml", record_text("source-challenge"))
+    link = gkb.root / "research-review" / "uses" / "checked-use-0001.yaml"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink("../challenges/source-challenge-0001.yaml", link)
+    git(gkb, "add", "research-review/uses/checked-use-0001.yaml")
+
+    code, out = validate_commit(gkb, capsys)
+    assert code == 1
+    assert ("research-review/uses/checked-use-0001.yaml: a review record and the generated INDEX.md may not "
+            "be symlinks") in out
+    assert "K1" not in out
+
+
+def test_a_gitlink_in_the_index_is_refused(gkb, capsys):
+    head = git(gkb, "rev-parse", "HEAD").stdout.decode().strip()
+    git(gkb, "update-index", "--add", "--cacheinfo", f"160000,{head},findings/gl.md")
+
+    code, out = validate_commit(gkb, capsys)
+    assert code == 1
+    assert ("findings/gl.md is a gitlink (a submodule) in the index: a commit of the knowledge base holds "
+            "plain files, not another repository's commit") in out
+
+
+def test_record_commit_writes_the_disk_trees_hash(gkb, capsys):
+    """--record records the working tree (tree.hash is the tree's), even while the rules and the commit
+    checks validate the commit's index."""
+    put(gkb, capsys, "F-0001", "motor", CLAIM_A)
+    commit(gkb, "F-0001")
+    path = gkb.findings / "calibration" / "F-0001-motor.md"
+    first = path.read_bytes()
+    path.write_bytes(first + b"\nStaged in this commit.\n")
+    git(gkb, "add", "findings/calibration/F-0001-motor.md")
+    path.write_bytes(first + b"\nOnly the working tree holds this sentence.\n")
+
+    code, out, err = run(gkb, capsys, "validate", "--record", "--commit")
+    assert code == 0, out + err
+    disk = load_view(gkb.cfg)
+    assert read_recorded(gkb.cfg) == (2, gkb.cfg.review_dir, tree_digest_v2(disk))
+    assert tree_digest_v2(load_commit_view(gkb.cfg)) != tree_digest_v2(disk)
+
+
+def test_a_kb_below_the_git_toplevel_strips_the_prefix_from_status_paths(kb, capsys, monkeypatch):
+    """The KB may sit in a subdirectory of its git repository: `ls-files` paths are relative to the KB
+    (where git runs), `status` paths to the work tree's top."""
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(kb.root.parent.parent / "gitconfig"))
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(kb.root.parent.parent))
+    kb.write(".gitignore", ".kblam/\n")
+    subprocess.run(["git", "init", "-q", str(kb.root.parent)], check=True, capture_output=True)
+    commit(kb, "initial")
+
+    put(kb, capsys, "F-0001", "motor", CLAIM_A)
+    git(kb, "add", "findings")
+    assert validate_commit(kb, capsys)[0] == 0
+    commit(kb, "F-0001")
+    path = kb.findings / "calibration" / "F-0001-motor.md"
+    path.write_bytes(path.read_bytes().replace(b"2026-09-22", b"2026-09-23"))
+
+    code, out = validate_commit(kb, capsys)
+    assert code == 0, out
+    assert ("these worktree changes are not in it: findings/calibration/F-0001-motor.md.") in out
+    assert f"{kb.root.name}/findings" not in out
 
 
 # --- open items ---------------------------------------------------------------------------------------
@@ -382,6 +639,33 @@ def test_resolutions_that_are_not_utf8_do_not_parse(gkb, capsys):
     assert code == 1 and "does not parse: it is not UTF-8 text" in out
 
 
+def test_an_unstaged_use_the_commit_needs_is_refused_naming_it(gkb, source_repo, capsys):
+    """The commit holds the edited finding but not the approved checked use that covers its excerpt: K14
+    fails as it would on a clone, and the note names the use file to stage."""
+    from test_k14 import LINE3, add_finding as add_quoted_finding, put as put_record, sc, use
+
+    approval.record_approval(gkb.cfg, (gkb.root / "kblam.toml").read_bytes())  # source_repo's change
+    put_record(gkb, "source-challenge", sc(source_repo))
+    add_quoted_finding(gkb, "3", LINE3)
+    gkb.write("research-review/INDEX.md", generate_review_index(load_view(gkb.cfg)))
+    commit(gkb, "the challenge and the finding")
+
+    path = gkb.findings / "calibration" / "F-0001-ratio.md"
+    path.write_text(path.read_text(encoding="utf-8") + "\nA detail added after the commit.\n", encoding="utf-8")
+    git(gkb, "add", "findings/calibration/F-0001-ratio.md")
+    put_record(gkb, "checked-use", use(gkb, status="approved"))
+
+    code, out = validate_commit(gkb, capsys)
+    assert code == 1
+    assert "source-challenge-0001 challenges this quoted assertion" in out
+    assert ("these worktree changes are not in it: research-review/uses/checked-use-0001.yaml.") in out
+
+    git(gkb, "add", "research-review/uses/checked-use-0001.yaml")
+    gkb.write("research-review/INDEX.md", generate_review_index(load_view(gkb.cfg)))
+    git(gkb, "add", "research-review/INDEX.md")
+    assert validate_commit(gkb, capsys)[0] == 0
+
+
 # --- kblam.toml and a real git commit ---------------------------------------------------------------------
 
 
@@ -414,7 +698,9 @@ def test_the_pre_commit_hook_checks_the_commit_git_makes(gkb, capsys):
     git(gkb, "add", "findings/INDEX.md")
     refused = git_commit(gkb, "-m", "part of a put")
     assert refused.returncode == 1
-    assert "findings/calibration/F-0001-motor.md (untracked)" in refused.stdout + refused.stderr
+    combined = refused.stdout + refused.stderr
+    assert "INDEX.md differs from the generated index" in combined
+    assert "findings/calibration/F-0001-motor.md" in combined  # named in the worktree note
     assert "kblam pre-commit: commit refused (kblam validate exit 1)" in refused.stderr
 
     git(gkb, "add", "-A")

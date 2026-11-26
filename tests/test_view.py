@@ -1,17 +1,21 @@
-"""load_view: the review root's bytes beside the findings' (SPEC §5.2.6)."""
+"""load_view: the review root's bytes beside the findings' (SPEC §5.2.6); load_commit_view: the commit's
+index instead of the working tree (SPEC §8 item 4)."""
 
 from __future__ import annotations
 
 import os
 import shutil
+import subprocess
+import sys
 
 import pytest
 
 from kblam import treehash
 from kblam.rules import k8_stray_files, validate
-from kblam.view import load_view
+from kblam.view import CommitViewError, load_commit_view, load_view
 
 from conftest import record_text
+from test_approval import commit, git, gkb  # noqa: F401  (gkb is a fixture)
 
 CLAIM = ("The two sensor curve types agree to about 0.1% (median ratio 1.0017 on line 0), "
          "so they are not two analog gains.")
@@ -125,3 +129,94 @@ def test_load_view_reads_no_state(kb):
     assert before == after
     assert view.records == []
     assert not [p for p in (*view.files, *view.review_files) if p.startswith(".kblam/")]
+
+
+# --- the commit's view (SPEC §8 item 4) ------------------------------------------------------------
+
+
+def test_a_commit_view_holds_the_index_bytes_not_the_worktrees(gkb):
+    gkb.add("F-0001", "motor", CLAIM)
+    git(gkb, "add", "findings")
+    path = gkb.findings / "calibration" / "F-0001-motor.md"
+    staged = path.read_bytes()
+    path.write_bytes(staged + b"\nA later working-tree sentence.\n")
+
+    view = load_commit_view(gkb.cfg)
+    assert view.from_index
+    assert view.files["findings/calibration/F-0001-motor.md"] == staged
+    assert load_view(gkb.cfg).files["findings/calibration/F-0001-motor.md"] != staged
+    assert "findings/calibration/F-0001-motor.md" in view.index_paths
+
+
+def test_a_commit_views_has_path_reads_the_index_head_and_disk(gkb):
+    """K2's existence test: the index's path first, then the last commit's (a staged deletion is gone from
+    the commit), then the disk (untracked evidence is there, and the citation warning names it)."""
+    gkb.add("F-0001", "motor", CLAIM)
+    commit(gkb, "F-0001")
+    rel = "findings/calibration/F-0001-motor.md"
+    gkb.write("evidence/untracked/log.txt", "Line one.\n")
+
+    view = load_commit_view(gkb.cfg)
+    assert view.has_path(rel) and view.has_path("findings/calibration")
+    assert view.has_path("evidence/untracked") and view.has_path("evidence/untracked/log.txt")
+    assert not view.has_path("no/such/path")
+
+    git(gkb, "rm", "-q", "--cached", rel)
+    view = load_commit_view(gkb.cfg)
+    assert not view.has_path(rel)                  # HEAD holds it; the commit drops it
+    assert view.has_path("evidence/untracked")     # untracked, so the disk is what K2 reads
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a symlink")
+def test_a_symlinked_finding_in_the_index_is_refused(gkb):
+    gkb.add("F-0001", "motor", CLAIM)
+    link = gkb.findings / "calibration" / "F-0002-link.md"
+    os.symlink("F-0001-motor.md", link)
+    git(gkb, "add", "findings/calibration/F-0002-link.md")
+
+    with pytest.raises(CommitViewError) as exc:
+        load_commit_view(gkb.cfg)
+    assert "findings/calibration/F-0002-link.md is a symbolic link in the index" in str(exc.value)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a symlink")
+def test_a_symlinked_review_path_is_flagged_without_its_bytes(gkb):
+    gkb.write("research-review/challenges/source-challenge-0001.yaml", record_text("source-challenge"))
+    link = gkb.root / "research-review" / "uses" / "checked-use-0001.yaml"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink("../challenges/source-challenge-0001.yaml", link)
+    git(gkb, "add", "research-review/uses/checked-use-0001.yaml")
+
+    view = load_commit_view(gkb.cfg)
+    assert view.review_symlinks == {"research-review/uses/checked-use-0001.yaml"}
+    assert "research-review/uses/checked-use-0001.yaml" not in view.review_files
+    assert view.records == []  # the link target's text is not a record
+
+
+def test_a_gitlink_in_the_index_is_refused(gkb):
+    head = git(gkb, "rev-parse", "HEAD").stdout.decode().strip()
+    git(gkb, "update-index", "--add", "--cacheinfo", f"160000,{head},findings/gl.md")
+
+    with pytest.raises(CommitViewError) as exc:
+        load_commit_view(gkb.cfg)
+    assert "findings/gl.md is a gitlink (a submodule) in the index" in str(exc.value)
+
+
+def test_an_unmerged_path_is_refused(gkb):
+    gkb.add("F-0001", "motor", CLAIM)
+    commit(gkb, "F-0001")
+    path = gkb.findings / "calibration" / "F-0001-motor.md"
+    git(gkb, "checkout", "-q", "-b", "other")
+    path.write_bytes(path.read_bytes().replace(b"Title", b"Other title"))
+    commit(gkb, "other")
+    git(gkb, "checkout", "-q", "-")
+    path.write_bytes(path.read_bytes().replace(b"Title", b"Main title"))
+    commit(gkb, "main")
+    merged = subprocess.run(["git", "-c", "user.name=kblam test", "-c", "user.email=test@example.invalid",
+                             "-c", "commit.gpgsign=false", "merge", "other"], cwd=gkb.root, capture_output=True)
+    assert merged.returncode != 0
+    with pytest.raises(CommitViewError) as exc:
+        load_commit_view(gkb.cfg)
+    assert "F-0001-motor.md is staged unmerged" in str(exc.value)
+    assert "git add findings/calibration/F-0001-motor.md" in str(exc.value)
+

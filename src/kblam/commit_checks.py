@@ -3,8 +3,9 @@
 The git pre-commit hook runs `kblam --root <repo> validate --commit`. Besides the K rules, the open items
 and a person's approval of kblam.toml (approval.py), it checks the commit itself:
 
-- No file under the KB root may have unstaged changes or be untracked: kblam validates the files on disk,
-  so the commit must hold them as they are.
+- kblam validates the index, not the working tree: the view is built from the index (view.load_commit_view).
+  Worktree changes the commit does not hold are ignored and named in one note, so another agent's unstaged
+  files do not refuse it.
 - Open review and unchecked items block only a commit that changes a file under the KB root or
   kblam.resolutions.jsonl; other commits, code-only ones included, are not held up by them.
 - Committed evidence is immutable (P3): a commit may add files under an [kb] evidence_roots or history_dirs
@@ -34,7 +35,6 @@ from kblam.rules import VERBATIM_RE
 from kblam.view import KBView
 
 RESOLUTION_KEYS = ("sides", "kind", "reason", "date")  # every line of kblam.resolutions.jsonl has them (§6.4)
-UNSTAGED = {"M": "modified", "D": "deleted", "T": "type changed", "A": "added", "R": "renamed", "C": "copied"}
 EVIDENCE_CHANGES = {"M": "modified", "D": "deleted", "T": "type changed"}  # what a commit may not do to evidence
 
 
@@ -44,6 +44,7 @@ class CommitCheck:
     changes_kb: bool  # it changes a file under the KB root or kblam.resolutions.jsonl, so open items block it
     problems: list[str] = field(default_factory=list)  # each one refuses the commit
     warnings: list[str] = field(default_factory=list)  # printed; they do not refuse it
+    notes: list[str] = field(default_factory=list)     # printed; what the commit ignores of the working tree
 
 
 def check_commit(cfg: Config, view: KBView) -> CommitCheck:
@@ -51,11 +52,13 @@ def check_commit(cfg: Config, view: KBView) -> CommitCheck:
     kblam validates. Raises ApprovalError when git cannot answer."""
     prefix = _git(cfg, "rev-parse", "--show-prefix").decode("utf-8", "replace").strip()
     result = CommitCheck(changes_kb=_changes_kb(cfg))
-    for problem in (_unstaged(cfg, prefix), _unstaged(cfg, prefix, cfg.review_dir),
-                    _changed_evidence(cfg), _resolutions_problem(cfg)):
+    for problem in (_changed_evidence(cfg), _resolutions_problem(cfg)):
         if problem:
             result.problems.append(problem)
     result.warnings = _untracked_citations(cfg, view)
+    note = _worktree_note(cfg, prefix)
+    if note is not None:
+        result.notes.append(note)
     return result
 
 
@@ -100,14 +103,14 @@ def _changes_kb(cfg: Config) -> bool:
     return any(p == RESOLUTIONS_NAME or _under(p, [cfg.findings_dir, cfg.review_dir]) for p in paths)
 
 
-def _unstaged(cfg: Config, prefix: str, root: str | None = None) -> str | None:
-    """The files under the KB root that the commit does not hold as they are on disk: `git status
-    --porcelain` shows them with a worktree column other than a space, untracked ones (`??`) included.
-    Its paths are relative to the top of the work tree, which is `prefix` above the repository root."""
-    root = cfg.findings_dir if root is None else root
+def _worktree_note(cfg: Config, prefix: str) -> str | None:
+    """One note listing the files under the two roots whose working-tree bytes the commit does not hold:
+    `git status --porcelain` shows them with a worktree column other than a space, untracked ones (`??`)
+    included, so a staged path further edited afterwards is named too. Its paths are relative to the top
+    of the work tree, which is `prefix` above the repository root."""
     fields = _git(cfg, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--",
-                  root).split(b"\0")
-    found = []
+                  cfg.findings_dir, cfg.review_dir).split(b"\0")
+    paths: list[str] = []
     i = 0
     while i < len(fields):
         entry = fields[i].decode("utf-8", "replace")
@@ -119,18 +122,14 @@ def _unstaged(cfg: Config, prefix: str, root: str | None = None) -> str | None:
             i += 1  # the path it was renamed or copied from follows
         if y == " ":
             continue
-        if x + y == "??":
-            state = "untracked"
-        elif "U" in x + y or x + y in ("AA", "DD"):
-            state = "unmerged"
-        else:
-            state = f"{UNSTAGED.get(y, 'changed')}, not staged"
-        found.append(f"{path.removeprefix(prefix)} ({state})")
-    if not found:
+        shown = path.removeprefix(prefix)
+        if shown not in paths:
+            paths.append(shown)
+    if not paths:
         return None
-    return (f"this commit does not hold the files under {root}/ as they are on disk: "
-            f"{', '.join(found)}. kblam validates the files on disk, so the commit must hold them as they are: "
-            f"stage them (git add {root}/) or discard those changes, then commit again")
+    return (f"this commit validates the index, not the working tree; these worktree changes are not in it: "
+            f"{', '.join(paths)}. Stage the ones the commit needs (git add <path>), or leave them for "
+            f"another commit.")
 
 
 def _evidence_folders(cfg: Config, *, history: bool = True) -> list[str]:

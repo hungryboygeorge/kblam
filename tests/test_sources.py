@@ -15,9 +15,10 @@ import pytest
 from kblam import gitpin, paths, sources
 from kblam.gitpin import GitPin
 from kblam.sources import FileRef, SourceReader, State
-from kblam.view import KBView, load_view
+from kblam.view import KBView, load_commit_view, load_view
 
 from conftest import SOURCE_REPO, SOURCE_TEXT, TRACE_PATH, TRACE_TEXT, ZERO64
+from test_approval import commit, git, gkb  # noqa: F401  (gkb is a fixture)
 
 TRACE_BYTES = TRACE_TEXT.encode("utf-8")
 
@@ -534,3 +535,42 @@ def test_working_reads_once_and_caches_a_miss(kb):
     assert reader.working(directory) is None
     assert reader.working("../outside.md") is None       # refused paths are not read at all
     assert dict(reader.reads) == {("working", raw): 1, ("working", gone): 1, ("working", directory): 1}
+
+
+# --- a commit view reads the index (SPEC §8 item 4) ------------------------------------------------
+
+
+def test_a_commit_view_reads_a_tracked_source_from_the_index(gkb):
+    rel = "evidence/2026-09-22-ratio/log.txt"
+    staged, disk = b"staged bytes\n", b"working-tree bytes\n"
+    (gkb.root / rel).write_bytes(staged)
+    git(gkb, "add", rel)
+    (gkb.root / rel).write_bytes(disk)
+
+    view = load_commit_view(gkb.cfg)
+    reader = SourceReader(gkb.cfg, view)
+    resolved = reader.resolve(ref(rel, digest(staged)))
+    assert resolved.state is State.CURRENT and resolved.data == staged
+    assert reader.resolve(ref(rel, digest(disk))).state is State.STALE
+
+
+def test_a_staged_source_deletion_is_missing_though_the_disk_keeps_it(gkb):
+    rel = "evidence/2026-09-22-ratio/log.txt"
+    git(gkb, "rm", "-q", "--cached", rel)
+    assert (gkb.root / rel).is_file()
+
+    view = load_commit_view(gkb.cfg)
+    reader = SourceReader(gkb.cfg, view)
+    resolved = reader.resolve(ref(rel, digest((gkb.root / rel).read_bytes())))
+    assert resolved.state is State.UNAVAILABLE
+    assert resolved.message == sources.MESSAGE_MISSING
+
+
+def test_an_untracked_source_is_read_from_the_disk_in_a_commit_view(gkb):
+    rel = "evidence/new-run/log.txt"
+    data = b"a new run\n"
+    gkb.write(rel, data)
+
+    view = load_commit_view(gkb.cfg)
+    resolved = SourceReader(gkb.cfg, view).resolve(ref(rel, digest(data)))
+    assert resolved.state is State.CURRENT and resolved.data == data

@@ -21,6 +21,7 @@ MESSAGE_OTHER_BYTES = "the working file has other bytes"
 MESSAGE_NO_COPY = "no copy with these bytes can be read"
 MESSAGE_NO_SHA256 = "the reference has no sha256 to check"
 MESSAGE_NO_SNAPSHOT = "the snapshot is missing or has other bytes"
+_MISSING = object()  # a commit view's reader could not say the index holds the path: read the disk
 
 
 def sha256_hex(data: bytes) -> str:
@@ -309,13 +310,34 @@ class SourceReader:
 
     def _working_bytes(self, key: str, target: Path) -> bytes | None:
         """The bytes of a repo-relative file: under the findings or review root the view's bytes, which is
-        all a validation sees there, and otherwise the file on disk. None when neither holds a file."""
+        all a validation sees there; for a commit view otherwise the index's blob, unless git holds the
+        path in neither the index nor HEAD; and otherwise the file on disk. None when no source holds a
+        file there."""
         if self._untrusted_state(target):
             return None
         where = paths.protected(self.cfg, target)
         if where in ("findings", "review"):
             return self._view_bytes(where, key)
+        data = self._index_bytes(key)
+        if data is not _MISSING:
+            return data
         return _read_file(target)
+
+    def _index_bytes(self, key: str) -> bytes | None | object:
+        """The index's bytes for a canonical key when this view validates a commit: the blob the commit
+        holds. None when the last commit holds the path and the index does not (a staged deletion: the
+        commit drops it, whatever the working tree keeps). `_MISSING` when git holds the path in neither,
+        so the working file is read (untracked evidence, a nested repository, a snapshot); always
+        `_MISSING` for a working-tree view."""
+        tree = self.view.index
+        if tree is None:
+            return _MISSING
+        path = tree.path(key)
+        if path is not None:
+            return tree.blob(path)
+        if tree.in_head(key):
+            return None
+        return _MISSING
 
     def _view_bytes(self, where: str, key: str) -> bytes | None:
         """The view's bytes for a canonical key, or None when the view does not hold that path. The view's

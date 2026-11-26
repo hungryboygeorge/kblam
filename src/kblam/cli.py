@@ -29,7 +29,7 @@ from kblam.rules import Dependency, dependencies, errors, validate
 from kblam.sources import SourceReader
 from kblam.store import StoreError, ack, edit_finding, new_finding, put, regenerate_index
 from kblam.treehash import read_recorded, tree_digest_v2, write_tree_hash_v2
-from kblam.view import load_view
+from kblam.view import load_commit_view, load_view
 
 EXIT_OK = 0
 EXIT_INVALID = 1
@@ -80,14 +80,21 @@ def _forget_missing(cfg) -> None:
 
 def _validate(cfg, args, *, baseline: bool = False) -> int:
     """`kblam validate`, with --record and --commit. `baseline`: --record on a tree kblam has no tree.hash
-    for (a new clone, or .kblam/ deleted), whose findings are accepted from the repository (SPEC §8 item 3)."""
+    for (a new clone, or .kblam/ deleted), whose findings are accepted from the repository (SPEC §8 item 3).
+
+    Under --commit the rules, items and K15 read the commit's index (view.load_commit_view), not the
+    working tree: another agent's unstaged files are named in one note, not validated. --record still
+    writes tree.hash (and accepts a baseline tree) from the working tree the commit is made from."""
     from kblam.commit_checks import check_commit
     from kblam.config import RESOLUTIONS_NAME
     from kblam.treehash import accept_from_repository
 
     if args.record and args.forget_missing:
         _forget_missing(cfg)
-    view = load_view(cfg)
+    # The approval check first: it names a repository that is not a work tree, and it reads only the
+    # index's kblam.toml, so it does not need the view.
+    config = approval.commit_problems(cfg) if args.commit else []
+    view = load_commit_view(cfg) if args.commit else load_view(cfg)
     issues = validate(view)
     for issue in issues:  # warnings print too; they never fail (SPEC §5)
         print(issue.format(view))
@@ -98,12 +105,13 @@ def _validate(cfg, args, *, baseline: bool = False) -> int:
     for line in pending:
         print(line)
     failures = errors(issues)
-    config = approval.commit_problems(cfg) if args.commit else []
     commit = check_commit(cfg, view) if args.commit else None
     blocking = items if commit is None or commit.changes_kb else []  # SPEC §8 item 4: only commits to the KB
     if items and not blocking:
         print(f"kblam validate: note: this commit changes nothing under {cfg.findings_dir}/ or "
               f"{RESOLUTIONS_NAME}, so the {len(items)} open item(s) above do not block it")
+    for note in commit.notes if commit else []:
+        print(f"kblam validate: note: {note}")
     for problem in config:
         print(f"kblam validate: {problem}")
     refusals = commit.problems if commit else []
@@ -119,13 +127,16 @@ def _validate(cfg, args, *, baseline: bool = False) -> int:
               + ("; tree.hash not recorded" if args.record else ""))
         return EXIT_INVALID
     if args.record:
-        # The marks go first, so a failure while writing them leaves no tree.hash and the next run starts over.
-        accepted = accept_from_repository(cfg, view) if baseline else 0
-        ids = writes.registry_after(cfg, k13.present_ids(view), set())  # created after a clone (§5.2.6)
+        # tree.hash is the working tree's (load_view), even under --commit: it records what is on disk,
+        # not the index the commit holds. The marks go first, so a failure while writing them leaves no
+        # tree.hash and the next run starts over.
+        disk = load_view(cfg) if args.commit else view
+        accepted = accept_from_repository(cfg, disk) if baseline else 0
+        ids = writes.registry_after(cfg, k13.present_ids(disk), set())  # created after a clone (§5.2.6)
         if ids is not None:
             registry.write_ids(cfg, ids)
-        write_tree_hash_v2(cfg, view)
-        print(f"kblam validate: OK ({len(view.findings)} findings){_pending_note(pending)}; recorded "
+        write_tree_hash_v2(cfg, disk)
+        print(f"kblam validate: OK ({len(disk.findings)} findings){_pending_note(pending)}; recorded "
               f".kblam/tree.hash for this tree")
         if baseline:
             print(f"kblam validate: there was no .kblam/tree.hash (a new clone, or .kblam/ was deleted), so "
