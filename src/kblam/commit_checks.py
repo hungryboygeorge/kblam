@@ -15,6 +15,8 @@ and a person's approval of kblam.toml (approval.py), it checks the commit itself
   that repository's, and is exempt; for one inside a nested repository elsewhere, git add would stage
   nothing, so the warning names [kb] evidence_roots instead.
 - The kblam.resolutions.jsonl the commit holds must parse.
+- The Jev checks since the last commit that ran on the BM25 fallback are named in one line: their
+  similarity was not embedding-based, which the reviewer should know before trusting the verdicts.
 
 git runs from the repository root with the hook's environment, so it sees the index the commit is made
 from: for `git commit -a` or `git commit <paths>`, git hands the hook a temporary index in GIT_INDEX_FILE.
@@ -45,6 +47,7 @@ class CommitCheck:
     problems: list[str] = field(default_factory=list)  # each one refuses the commit
     warnings: list[str] = field(default_factory=list)  # printed; they do not refuse it
     notes: list[str] = field(default_factory=list)     # printed; what the commit ignores of the working tree
+    fallback: list[str] = field(default_factory=list)  # finding IDs whose latest check used the BM25 fallback
 
 
 def check_commit(cfg: Config, view: KBView) -> CommitCheck:
@@ -59,7 +62,22 @@ def check_commit(cfg: Config, view: KBView) -> CommitCheck:
     note = _worktree_note(cfg, prefix)
     if note is not None:
         result.notes.append(note)
+    epoch = _head_epoch(cfg)
+    if epoch is not None:
+        from kblam import check as check_mod
+        result.fallback = check_mod.fallback_checks_since(cfg, epoch)
     return result
+
+
+def _head_epoch(cfg: Config) -> float | None:
+    """The commit time of HEAD in epoch seconds; None when there is no HEAD or git cannot answer."""
+    done = _run(cfg, "log", "-1", "--format=%ct", "HEAD")
+    if done.returncode != 0:
+        return None
+    try:
+        return float(done.stdout.decode("utf-8", "replace").strip())
+    except ValueError:
+        return None
 
 
 # --- git ------------------------------------------------------------------------------------------

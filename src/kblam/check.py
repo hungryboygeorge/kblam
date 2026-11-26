@@ -11,11 +11,13 @@ finding text).
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import sys
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
 from kblam import jev_prompts, resolutions
@@ -37,6 +39,44 @@ from kblam.rules import reported_label
 from kblam.view import KBView
 
 CHECK_LOG_NAME = "checks.jsonl"
+STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"  # jev.CallLog.write prepends `ts` in this form (UTC)
+
+
+def fallback_checks_since(cfg: Config, since: float) -> list[str]:
+    """Finding IDs whose latest Jev check after `since` (epoch seconds) used the BM25 fallback.
+
+    A fallback is `similarity` starting "bm25 (" — the label a failed embedding attempt leaves.
+    Plain "bm25" is the mechanism a KB with `embedding_model = ""` configured, not a fallback, and
+    never counts. Records are read from .kblam/checks.jsonl; a malformed line is skipped."""
+    try:
+        lines = (cfg.state_dir / CHECK_LOG_NAME).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    latest: dict[str, float] = {}
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        similarity, finding_id = record.get("similarity"), record.get("finding_id")
+        if not (isinstance(similarity, str) and similarity.startswith("bm25 (")
+                and isinstance(finding_id, str) and finding_id):
+            continue
+        stamp = record.get("ts")
+        if not isinstance(stamp, str):
+            continue
+        try:
+            when = datetime.strptime(stamp, STAMP_FORMAT).replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            continue
+        if when <= since:
+            continue
+        if finding_id not in latest or when >= latest[finding_id]:
+            latest[finding_id] = when
+    return sorted(latest)
+
 
 SAME_FACT = "same_fact"
 RESTATES = "restates_and_extends"

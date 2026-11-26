@@ -16,9 +16,13 @@ import json
 import pytest
 
 from kblam import cli, hook, rules, store
+from kblam.review_index import generate_review_index
 from kblam.rules import Issue
+from kblam.view import load_view
 
 from conftest import finding_text
+from test_approval import commit, gkb, run  # noqa: F401 (gkb is a fixture)
+from test_k14 import LINE3, TRACE, add_finding, put, sc, use
 from test_store import CLAIM_A, fill
 
 FINDING = "findings/calibration/F-0001-motor.md"   # the finding the injected issue is about
@@ -192,3 +196,101 @@ def test_k1_to_k11_issues_name_the_finding_they_are_about(kb):
 
     assert [(i.code, i.owner) for i in kb.issues()] == [("K1", "F-0001"), ("K4", "F-0002"),
                                                         ("K1", "F-0003")]
+
+
+# --- K14 warnings: what validate shows (F9) ------------------------------------------------------
+#
+# Plain validate summarizes a K14 warning whose finding is not staged, changed or new relative to
+# HEAD; --all-warnings lists it. A current checked use settles its (finding, challenge) warning in
+# either mode. A KB that git cannot place prints every warning, as it always did.
+
+CLAIM_WARM = "The motor reaches steady output after 90 seconds of warm-up."
+CLAIM_TRAY = "The media tray reports its type through two contact pins read at load time."
+COUNT_LINE = ("kblam validate: 1 K14 warning(s) on findings that are not staged, changed or new are not "
+              "shown; run kblam validate --all-warnings to list them")
+
+
+def two_warnings(kb, source_repo) -> None:
+    """A confirmed challenge and two findings that each name its source in evidence: one K14 warning each."""
+    put(kb, "source-challenge", sc(source_repo))
+    kb.add("F-0001", "alpha", CLAIM_WARM, evidence=f"[{TRACE}]")
+    kb.add("F-0002", "beta", CLAIM_TRAY, evidence=f"[{TRACE}]")
+    view = load_view(kb.cfg)
+    kb.write(f"{view.cfg.review_dir}/INDEX.md", generate_review_index(view))
+
+
+def k14_line(kb, finding: str) -> str:
+    return f"K14 warning findings/calibration/{finding}"
+
+
+def test_plain_validate_summarizes_a_warning_on_an_unchanged_finding(gkb, source_repo, capsys):
+    two_warnings(gkb, source_repo)
+    commit(gkb, "findings")
+    path = gkb.findings / "calibration" / "F-0001-alpha.md"
+    path.write_bytes(path.read_bytes() + b"\nA sentence added in the worktree.\n")
+    capsys.readouterr()
+
+    code, out, err = run(gkb, capsys, "validate")
+    assert code == 0, out + err
+    assert k14_line(gkb, "F-0001-alpha.md") in out
+    assert "evidence lists" in out
+    assert "F-0002-beta.md" not in out
+    assert COUNT_LINE in out
+    assert out.endswith("kblam validate: OK (2 findings)\n")
+
+
+def test_all_warnings_lists_both_and_prints_no_count_line(gkb, source_repo, capsys):
+    two_warnings(gkb, source_repo)
+    commit(gkb, "findings")
+    path = gkb.findings / "calibration" / "F-0001-alpha.md"
+    path.write_bytes(path.read_bytes() + b"\nA sentence added in the worktree.\n")
+    capsys.readouterr()
+
+    code, out, err = run(gkb, capsys, "validate", "--all-warnings")
+    assert code == 0, out + err
+    assert k14_line(gkb, "F-0001-alpha.md") in out and k14_line(gkb, "F-0002-beta.md") in out
+    assert "K14 warning(s) on findings" not in out
+
+
+def test_a_kb_outside_git_prints_every_warning_in_full(kb, source_repo, capsys):
+    two_warnings(kb, source_repo)
+    capsys.readouterr()
+
+    code, out, err = run(kb, capsys, "validate")
+    assert code == 0, out + err
+    assert k14_line(kb, "F-0001-alpha.md") in out and k14_line(kb, "F-0002-beta.md") in out
+    assert "K14 warning(s) on findings" not in out
+
+
+def test_a_staged_copy_keeps_the_finding_warning_in_full(gkb, source_repo, capsys):
+    two_warnings(gkb, source_repo)
+    commit(gkb, "findings")
+    gkb.write(".kblam/staging/F-0002-beta.md",
+              (gkb.findings / "calibration" / "F-0002-beta.md").read_bytes())
+    capsys.readouterr()
+
+    code, out, err = run(gkb, capsys, "validate")
+    assert code == 0, out + err
+    assert k14_line(gkb, "F-0002-beta.md") in out
+    assert "F-0001-alpha.md" not in out
+    assert COUNT_LINE in out
+
+
+def test_a_current_use_settles_its_warning_in_both_modes(gkb, source_repo, capsys):
+    put(gkb, "source-challenge", sc(source_repo))
+    add_finding(gkb, "3", LINE3, evidence=f"[{TRACE}]")   # a covered excerpt and an evidence warning
+    put(gkb, "checked-use", use(gkb))
+    view = load_view(gkb.cfg)
+    gkb.write(f"{view.cfg.review_dir}/INDEX.md", generate_review_index(view))
+    commit(gkb, "records")
+    capsys.readouterr()
+
+    for argv in (("validate",), ("validate", "--all-warnings"), ("validate", "--commit")):
+        code, out, err = run(gkb, capsys, *argv)
+        assert code == 0, out + err
+        assert "K14 warning" not in out and "evidence lists" not in out
+        assert "K14 warning(s) on findings" not in out
+        assert "kblam validate: OK (1 findings)" in out
+    code, out, err = run(gkb, capsys, "challenge", "uses", "source-challenge-0001")
+    assert code == 0, out + err
+    assert "evidence: warning" in out

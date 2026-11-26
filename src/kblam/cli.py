@@ -6,16 +6,17 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 
-from kblam import (approval, k13, k15, recheck, records, registry, resolutions, review_stage, review_write,
+from kblam import (approval, k13, k14, k15, recheck, records, registry, resolutions, review_stage, review_write,
                    writes)
 from kblam.approval import ApprovalError
 from kblam.check import parse_policy
 from kblam.config import CONFIG_NAME, ConfigError, load_config
-from kblam.finding import ID_RE
+from kblam.finding import FILENAME_RE, ID_RE
 from kblam.gitdir import tracked_state, tracked_state_problem
 from kblam.hook import SKILL_POINTER
 from kblam.hook import run as run_hook
@@ -78,13 +79,78 @@ def _forget_missing(cfg) -> None:
         print(f"kblam validate --record: forgot {rec_id} (no record in {cfg.review_dir}/)")
 
 
+def _git_run(cfg, *args: str) -> subprocess.CompletedProcess | None:
+    """git's result, or None when git cannot run here."""
+    try:
+        return subprocess.run(["git", *args], cwd=cfg.repo_root, capture_output=True)
+    except OSError:
+        return None
+
+
+def _active_finding_ids(cfg, view) -> set[str] | None:
+    """Finding IDs staged, changed or new relative to HEAD; None when git cannot tell (print all).
+
+    Plain validate reads the working tree: `git status` lists a finding whose bytes differ from HEAD
+    (staged, unstaged or untracked), and a staged copy in .kblam/staging marks the finding it edits.
+    --commit reads the index: `git diff --cached HEAD` lists the findings the commit changes, and a
+    first commit makes every finding the index holds new. A staging copy is not the commit's index, so
+    --commit ignores .kblam/staging."""
+    prefix_run = _git_run(cfg, "rev-parse", "--show-prefix")
+    if prefix_run is None or prefix_run.returncode != 0:
+        return None
+    prefix = prefix_run.stdout.decode("utf-8", "replace").strip()
+    by_path = {finding.path: finding.file_id for finding in view.findings if finding.file_id}
+    active: set[str] = set()
+    if view.from_index:
+        head = _git_run(cfg, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+        if head is None:
+            return None
+        if head.returncode != 0:
+            return set(by_path.values())  # a first commit: every finding the index holds is new
+        changed = _git_run(cfg, "diff", "--cached", "--name-only", "--no-renames", "--relative", "-z", "HEAD")
+        if changed is None or changed.returncode != 0:
+            return None
+        for raw in changed.stdout.split(b"\0"):
+            finding_id = by_path.get(raw.decode("utf-8", "replace"))
+            if finding_id:
+                active.add(finding_id)
+        return active
+    status = _git_run(cfg, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all",
+                      "--", cfg.findings_dir)
+    if status is None or status.returncode != 0:
+        return None
+    fields = status.stdout.split(b"\0")
+    i = 0
+    while i < len(fields):
+        entry = fields[i].decode("utf-8", "replace")
+        i += 1
+        if len(entry) < 4:
+            continue
+        x, y, path = entry[0], entry[1], entry[3:]
+        if x in "RC" or y in "RC":
+            i += 1  # the path it was renamed or copied from follows
+        finding_id = by_path.get(path.removeprefix(prefix))
+        if finding_id:
+            active.add(finding_id)
+    if cfg.staging_dir.is_dir():
+        for staged in cfg.staging_dir.rglob("F-*.md"):
+            match = FILENAME_RE.match(staged.name)
+            if match:
+                active.add(match.group(1))
+    return active
+
+
 def _validate(cfg, args, *, baseline: bool = False) -> int:
     """`kblam validate`, with --record and --commit. `baseline`: --record on a tree kblam has no tree.hash
     for (a new clone, or .kblam/ deleted), whose findings are accepted from the repository (SPEC §8 item 3).
 
     Under --commit the rules, items and K15 read the commit's index (view.load_commit_view), not the
     working tree: another agent's unstaged files are named in one note, not validated. --record still
-    writes tree.hash (and accepts a baseline tree) from the working tree the commit is made from."""
+    writes tree.hash (and accepts a baseline tree) from the working tree the commit is made from.
+
+    K14 warnings are summarized when git can tell that their finding is not staged, changed or new; a
+    current checked use settles its warning in either mode. --all-warnings lists the summarized ones
+    instead."""
     from kblam.commit_checks import check_commit
     from kblam.config import RESOLUTIONS_NAME
     from kblam.treehash import accept_from_repository
@@ -96,8 +162,27 @@ def _validate(cfg, args, *, baseline: bool = False) -> int:
     config = approval.commit_problems(cfg) if args.commit else []
     view = load_commit_view(cfg) if args.commit else load_view(cfg)
     issues = validate(view)
-    for issue in issues:  # warnings print too; they never fail (SPEC §5)
+    k14_warnings = [issue for issue in issues if issue.code == "K14" and issue.level == "warning"]
+    settled = k14.current_use_pairs(view, SourceReader(cfg, view)) if k14_warnings else set()
+    active = _active_finding_ids(cfg, view) if k14_warnings else set()
+    standing = 0
+    visible = []
+    for issue in issues:
+        if issue.code != "K14" or issue.level != "warning":
+            visible.append(issue)
+            continue
+        if issue.pair is not None and issue.pair in settled:
+            continue
+        if active is not None and issue.owner not in active:
+            standing += 1
+            if not args.all_warnings:
+                continue
+        visible.append(issue)
+    for issue in visible:  # warnings print too; they never fail (SPEC §5)
         print(issue.format(view))
+    if standing and not args.all_warnings:
+        print(f"kblam validate: {standing} K14 warning(s) on findings that are not staged, changed or new "
+              f"are not shown; run kblam validate --all-warnings to list them")
     items = open_items(cfg, view)
     for item in items:
         print(item.describe())
@@ -119,6 +204,9 @@ def _validate(cfg, args, *, baseline: bool = False) -> int:
         print(f"kblam validate: {problem}")
     for warning in commit.warnings if commit else []:
         print(f"kblam validate: warning: {warning}")
+    if commit and commit.fallback:
+        print(f"kblam validate: {len(commit.fallback)} Jev check(s) since the last commit ran on the BM25 "
+              f"fallback, not embeddings: {', '.join(commit.fallback)}")
     if failures or blocking or config or refusals:
         print(f"kblam validate: {len(failures)} error(s) in {_error_roots(cfg, failures)}"
               + (f", {len(blocking)} open item(s) in .kblam/review.jsonl" if blocking else "")
@@ -1132,6 +1220,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--forget-missing", action="store_true",
                    help="with --record, also drop from .kblam/review-ids the record IDs whose records are "
                         "gone from the review root, printing each; reserved for the coordinator or the user")
+    p.add_argument("--all-warnings", action="store_true",
+                   help="list the K14 warnings on findings that are not staged, changed or new instead of one "
+                        "count line")
     p.set_defaults(func=_cmd_validate)
     p = sub.add_parser("approve-config", help="show how kblam.toml changed and, at an interactive terminal, "
                                               "approve it for commits on this machine")

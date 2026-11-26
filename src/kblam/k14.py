@@ -245,12 +245,32 @@ class _CurrentUses:
         return self.covering(hit) is not None
 
 
+def current_use_pairs(view, reader) -> set[tuple[str, str]]:
+    """(finding ID, challenge ID) for every approved checked use that is current.
+
+    A current use settles a K14 warning on that finding and challenge, whichever excerpt the use
+    names: `kblam validate` drops such a warning. Pair-level, so any ordinal counts."""
+    uses = _CurrentUses(view, reader)
+    pairs: set[tuple[str, str]] = set()
+    for rec in uses._uses:
+        data = rec.data if isinstance(rec.data, dict) else {}
+        finding, challenge = data.get("finding"), data.get("challenge")
+        if not (isinstance(finding, str) and isinstance(challenge, str) and rec.status == "approved"):
+            continue
+        if rec.path not in uses._current:
+            uses._current[rec.path] = k13.use_current(view, reader, rec)
+        if uses._current[rec.path]:
+            pairs.add((finding, challenge))
+    return pairs
+
+
 # --- messages -----------------------------------------------------------------------------------
 
 
 def _at_excerpt(hit: _Hit, message: str, level: str) -> Issue:
+    pair = (hit.finding.file_id or "", hit.info.rec.id or "")
     return Issue(hit.finding.path, hit.finding.body_start_line + hit.match.start, "K14", message, level,
-                 hit.finding.file_id or "")
+                 hit.finding.file_id or "", pair=pair)
 
 
 def _version(info: ChallengeInfo) -> str:
@@ -361,7 +381,8 @@ def _reference_warnings(view, reader) -> list[Issue]:
         message = template.format(path=_source_path(ref.info), challenge=challenge,
                                   uses=CHALLENGE_USES.format(challenge=challenge))
         issues.append(Issue(ref.finding.path, ref.line, "K14", message, "warning",
-                            ref.finding.file_id or ""))
+                            ref.finding.file_id or "",
+                            pair=(ref.finding.file_id or "", ref.info.rec.id or "")))
     return issues
 
 

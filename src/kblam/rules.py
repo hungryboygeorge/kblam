@@ -12,7 +12,7 @@ import math
 import posixpath
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 
@@ -52,12 +52,17 @@ WORD_TOKEN_RE = re.compile(r"[a-z0-9]+(?:[.\-/:][a-z0-9]+)*")
 
 @dataclass(frozen=True, order=True)
 class Issue:
+    """One validator finding, as printed: where it is, its rule and message, its level and owner. `pair`
+    carries the K14 (finding ID, challenge ID) without affecting order, equality or formatting."""
     path: str
     line: int          # 0 when no line applies
     code: str
     message: str
     level: str = "error"   # "error" or "warning": a warning never fails, refuses or blocks (SPEC §5)
     owner: str = ""        # the finding or record ID the issue concerns; blocking uses it (SPEC §5.2.4)
+    # For K14: the (finding ID, challenge ID) the issue relates, so validate can drop a warning a current
+    # use settles. It never takes part in formatting, sorting or equality.
+    pair: tuple[str, str] | None = field(default=None, compare=False)
 
     @property
     def is_error(self) -> bool:
