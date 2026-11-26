@@ -119,6 +119,10 @@ deletes the staged copy. When it refuses, `findings/` is unchanged and the stage
 you to fix. To change an existing finding, `kblam edit F-0001` stages a copy; edit it and `put` it,
 and the finding is replaced in place. SPEC.md §4 and the installed skill describe every field.
 
+A `revision` reject means Jev read the new finding as a correction of an older one: `kblam edit`
+the original finding so it states the current fact directly, such as "X carries Z" for "X does not
+carry Y". Its message names the usual triggers, a negation opener or "the KB states the opposite:".
+
 ### Commands
 
 | Command | What it does |
@@ -151,7 +155,7 @@ and the finding is replaced in place. SPEC.md §4 and the installed skill descri
 | `kblam cost` | Summarise Jev requests, tokens and spend by day and by kind. |
 | `kblam prompt-id` | Print the ids of this project's Jev question wording, the whole and each question's own. |
 | `kblam jev-smoke` | Ask Jev one synthetic pair and one question, as a live check of the key and endpoint. |
-| `kblam --version` | Print the installed version, and the commit it was built from when its metadata records one (`kblam 0.1.0 (abd7a558a8f9)`; an editable install prints just `kblam 0.1.0`). |
+| `kblam --version` | Print the installed version, and the commit it was built from when its metadata records one (`kblam 0.1.0 (abd7a558a8f9)`; an editable install prints just `kblam 0.1.0`, and one without installed metadata prints `kblam (version unknown)`). |
 | `kblam init [--opencode\|--no-opencode] [--update]` | Set up the current git repository; `--opencode` forces the OpenCode files, `--no-opencode` leaves them out, `--update` refreshes the files kblam owns. |
 | `kblam opencode-hook` | The OpenCode plugin's entry point, not meant to be run by hand. |
 

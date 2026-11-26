@@ -17,10 +17,10 @@ resolves every finding of a review of draft 1, on the user's instruction to fix 
 (2026-09-25); Appendix A records the decisions that review needed and the reason for each. M6.10
 (§12), the changes that review called for, is built (2026-09-28), except `kblam calibrate`. M6.11
 (§12), source challenges, claim tasks and checked uses, is built (2026-10-04) except as its Status
-says. The first field-friction fixes of M6.12 (§12), Release 1, are built (2026-11-25).
-Behaviour that is specified here but not built yet is marked "(not yet built)" where it is
-described. Everything else describes kblam as built, and each milestone's "Status" line says what
-is implemented.
+says. The first field-friction fixes of M6.12 (§12), Releases 1 and 2, are built (2026-11-25 and
+2026-11-26). Behaviour that is specified here but not built yet is marked "(not yet built)" where
+it is described. Everything else describes kblam as built, and each milestone's "Status" line says
+what is implemented.
 
 **Conventions.** §3–§12 say what kblam does. A paragraph headed "As built" records an
 implementation detail that tests rely on (CONTRIBUTING.md). A decision the user made or delegated
@@ -3552,7 +3552,7 @@ sections above, it points there.
     7. Existing KBs upgrade with no silent recategorisation, no loss of Jev state and no
        `tree.hash` advanced over an unvalidated change.
 - **M6.12.** Field-friction fixes from the pilot's evaluation after M6.11 (user, 2026-10-27).
-  *Status: Release 1 built (2026-11-25); later M6.12 units are not yet built.* Each built change
+  *Status: Release 1 built (2026-11-25); Release 2 (Wave 2) built (2026-11-26).* Each built change
   is described where it belongs and has tests.
   - *Line endings* (F10): a recorded digest matches its file when the two differ only in CRLF/LF
     line endings, for text files, so a CRLF checkout auto-pins to its LF blob and no byte
@@ -3581,6 +3581,33 @@ sections above, it points there.
     and `challenge show` prints each with its state (§5.2.2–§5.2.5, §9).
   - *Decision model:* the default is `liquid/d1.2-ultra` (`liquid/d1.2-ultra-20261116`), with the
     thresholds re-fit on the calibration set (§10.8).
+  - *Earlier-distinct rejects* (F5, F7, F17, F21): a `same_fact` or `cannot_both_be_true` reject on a
+    pair with an earlier `distinct` resolution at any state hash installs the finding and opens a
+    review item settled by `--distinct` or `--reaffirm`; a pair never resolved distinct still refuses.
+    A refused put that recorded items points to `kblam items`; the `revision` message names a negation
+    opener and "the KB states the opposite:" as triggers and gives the direct-statement form;
+    `kblam --version` prints the installed version and its build commit when metadata records one
+    (§6.4, §7).
+  - *OpenCode* (C): `kblam init` writes `.opencode/plugins/kblam.ts`, a copy of the writing skill and a
+    reading block in `AGENTS.md` (or `CLAUDE.md` when there is no `AGENTS.md`). The thin plugin calls
+    `kblam opencode-hook`, which carries the one Python deny/idle policy: OpenCode's permission and
+    idle hooks map to the same decisions as Claude Code's PreToolUse and Stop hooks. It applies only
+    when a `kblam.toml` is in the session directory or a parent, uses `KBLAM_BIN` when set, and
+    `--opencode`/`--no-opencode` write or leave out the files, with `--update` refreshing them; use
+    the project copy or a global copy, not both (§8.4).
+  - *Commit-scoped validation* (F8): `kblam validate --commit` builds the view from the git index, so
+    the rules judge the commit being made; unstaged or untracked worktree changes under the roots are
+    named in one note and do not block, and a staged deletion is judged from the index. K7 and K13
+    name the `git add` for a regenerated index; `--record --commit` still writes `tree.hash` from the
+    working tree (§8 item 4, §7).
+  - *Withdrawn findings* (F6): `kblam resolve <item> --withdrawn "<reason>" [--merged-into F-NNNN]`
+    closes a rejected item whose finding was never installed and whose staged copy is gone. The
+    reason stays in `.kblam/review.jsonl` as the item's close reason, no line goes in
+    `kblam.resolutions.jsonl`, and `kblam items` names the step when it can close the item (§6.4, §7).
+  - *Quiet warnings and fallback checks* (F9): a standing K14 warning on a finding not staged, changed
+    or new is one count line, and `kblam validate --all-warnings` lists it; a current approved checked
+    use settles its finding/challenge pair. `kblam validate --commit` names in one line the Jev checks
+    since the last commit that ran on the BM25 fallback (§5.2.4, §6.1, §7).
 - **M7. Deferred (user, 2026-09-24).** kblam MCP server and a writing librarian with no
   Bash/Write/Edit tools (§8.1). The MCP `put` goes through the same edit-base guard and lock as the
   CLI (M2). Nothing before or in M8 depends on it: the librarian deployed now (§8.1) uses the CLI.

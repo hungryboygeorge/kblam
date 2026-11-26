@@ -286,6 +286,15 @@ are summarized in one count line; `kblam validate --all-warnings` lists them, an
 use settles its finding and challenge in every mode. When you commit, the pre-commit hook's `kblam
 validate --commit` also names in one line any Jev checks since the last commit that ran on the BM25
 fallback instead of embeddings; that line is informational and refuses nothing.
+
+`kblam validate --commit` judges the index, what the commit will hold, not the working tree.
+Unstaged or untracked changes under `{{kb_root}}/` or `{{review_root}}/` are named in one note and
+do not block you, so another agent's unfinished work is not yours to fix; stage what your commit
+needs. After `kblam index` or `kblam review index`, `git add` the regenerated file: writing it on
+disk alone leaves it out of the commit. A staged deletion is judged from the index, so a copy still
+on disk is not treated as present. `kblam validate --record --commit` still writes
+`.kblam/tree.hash` from the working tree.
+
 `kblam validate --record --forget-missing` is different from all of the above: it is
 "reserved for the coordinator or the user". It forgets a registered ID whose record is gone instead of
 restoring it, and an author never runs it to make a missing-record error go away.
@@ -335,8 +344,8 @@ Never ack without re-reading.
 
 ## Review items
 
-The write is accepted, but `kblam validate` (and so pre-commit and the Stop hook or OpenCode idle
-check) fails while the item is open:
+The write is accepted, but `kblam validate` fails while the item is open, and a commit that changes
+the knowledge base is refused until it closes:
 
 - `restates_and_extends`: the new finding restates an existing one and adds detail; move the
   detail into the existing finding (`kblam edit`). It is not raised when either finding lists the

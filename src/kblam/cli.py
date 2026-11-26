@@ -1206,7 +1206,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--root", type=Path, help="repository root containing kblam.toml "
                                                   "(default: search upward from the current directory)")
     parser.add_argument("--version", action="version", version=_version_text(),
-                        help="the kblam version, and the commit the install was built from when it records one")
+                        help="the kblam version: with its build commit when the install records one, just "
+                             "the version for an editable or directory install, and 'kblam (version "
+                             "unknown)' with no installed metadata")
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     p = sub.add_parser("validate", help="run the deterministic rules; non-zero exit on any error")
@@ -1216,7 +1218,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "present; on failure neither is written")
     p.add_argument("--commit", action="store_true",
                    help="also refuse a commit that changes kblam.toml without a person's approval "
-                        "(kblam approve-config); what the git pre-commit hook runs")
+                        "(kblam approve-config); the rules judge the git index, so unstaged or "
+                        "untracked worktree changes do not block and are named in one note; also "
+                        "names Jev checks since the last commit that ran on the BM25 fallback; with "
+                        "--record, tree.hash still comes from the working tree; what the git "
+                        "pre-commit hook runs")
     p.add_argument("--forget-missing", action="store_true",
                    help="with --record, also drop from .kblam/review-ids the record IDs whose records are "
                         "gone from the review root, printing each; reserved for the coordinator or the user")
@@ -1298,7 +1304,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_renumber)
     p = sub.add_parser("items", help="list the open review, rejected and unchecked items in .kblam/review.jsonl, "
                                      "with a re-raised pair's earlier distinct resolution and each changed claim "
-                                     "then and now")
+                                     "then and now",
+                       description="List the open review, rejected and unchecked items in .kblam/review.jsonl, "
+                                   "with a re-raised pair's earlier distinct resolution and each changed claim "
+                                   "then and now. A rejected item whose finding was never installed and whose "
+                                   "staged copy is gone names the kblam resolve <item> --withdrawn \"<reason>\" "
+                                   "step that closes it.")
     p.add_argument("--reworded", action="store_true",
                    help="instead, list the rejected items whose finding went in later at another fingerprint while "
                         "the other side stayed as it was: a correction, or rewording to pass the check")
@@ -1332,7 +1343,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("hook", help="Claude Code hook entry point: reads the hook's JSON on stdin (SPEC §8)")
     p.add_argument("event", metavar="EVENT", help="PreToolUse, Stop or SubagentStop")
     p = sub.add_parser("opencode-hook",
-                       help="OpenCode plugin entry point: reads one JSON request on stdin")
+                       help="OpenCode plugin entry point: one JSON request on stdin, one answer out, "
+                            "always exit 0",
+                       description="OpenCode plugin entry point: read one JSON request on stdin, write one "
+                                   "answer on stdout, always exit 0. Not for direct use; the OpenCode plugin "
+                                   "calls it.")
     p = sub.add_parser("init", help="set up the git repository containing the current directory for kblam: "
                                     "kblam.toml, INDEX.md, .gitattributes, .gitignore, the Claude Code rule, "
                                     "skill and hooks, CLAUDE.md, the OpenCode files when in use, and the git "
@@ -1454,7 +1469,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = rv.add_parser("index", help="regenerate <review root>/INDEX.md from the records present")
     s.set_defaults(func=_cmd_review_index, command_name="review index")
     s = rv.add_parser("list", help="one line per record: ID, kind, status, subject digest, subject and "
-                                   "whether its binding is current (Jev items are listed by kblam items)")
+                                   "whether its binding is current (Jev items are listed by kblam items)",
+                      description="One line per record: ID, kind, status, subject digest, subject and whether "
+                                  "its binding is current. Jev items are listed by kblam items.")
     s.add_argument("--open", action="store_true", help="only the records whose status is open")
     s.set_defaults(func=_cmd_review_list, command_name="review list")
     return parser
