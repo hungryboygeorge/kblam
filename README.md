@@ -126,9 +126,9 @@ and the finding is replaced in place. SPEC.md §4 and the installed skill descri
 | `kblam new <topic> "<title>"` | Stage a skeleton for a new finding and print its path. |
 | `kblam edit <id>` | Stage a copy of an existing finding for rewriting. |
 | `kblam put <file>` | Validate, run the Jev check, and move a staged finding into `findings/`; for a staged review record, validate it and move it into `research-review/`. A refusal that recorded items adds a sentence pointing to `kblam items`; a `same_fact` or `cannot_both_be_true` reject on a pair that was resolved distinct before installs the finding with an open review item instead. |
-| `kblam validate` | Run every rule and list open review items; exit 1 on any failure. |
+| `kblam validate` | Run every rule and list open review items; exit 1 on any failure. K14 warnings on findings nobody staged, changed or created since the last commit are counted in one line; `--all-warnings` lists them in full. |
 | `kblam validate --record` | Accept a change made outside kblam (a `git pull`, say) once the tree is clean. |
-| `kblam validate --commit` | Also check the commit being made: the rules judge what is staged, not the working tree, so another agent's unstaged changes to findings or review records are named in a note and do not block it. It may not change committed evidence, and may not change `kblam.toml` without approval. The pre-commit hook runs this. |
+| `kblam validate --commit` | Also check the commit being made: the rules judge what is staged, not the working tree, so another agent's unstaged changes to findings or review records are named in a note and do not block it. It may not change committed evidence, and may not change `kblam.toml` without approval. One line names any Jev checks since the last commit that ran on the BM25 fallback instead of embeddings; it is informational and refuses nothing. The pre-commit hook runs this. |
 | `kblam approve-config` | Show how `kblam.toml` changed and, at a terminal, approve it for commits on this machine. |
 | `kblam check [<id> ...]` | Jev-check findings already in the tree: those named, or every one not checked since its claim, label, scope, quantities or evidence last changed. |
 | `kblam check --pending` | Retry the findings Jev could not answer for. |
@@ -201,6 +201,13 @@ gets an answer. This means that without an OpenRouter key every `put` succeeds b
 unchecked item, and commits to the knowledge base are refused. To run without Jev on purpose, delete
 the `[jev.thresholds]` table from `kblam.toml`. kblam then compares only numeric quantities and says
 so.
+
+Warnings do not fail `kblam validate`, and it keeps their output short: a K14 warning about a
+finding nobody staged, changed or created since the last commit is counted in one line rather than
+printed, and `kblam validate --all-warnings` lists it in full; a current checked use settles its
+warning. A commit's validation also names in one line the findings with a Jev check since the last
+commit that ran on the BM25 fallback instead of embeddings; that line is informational and refuses
+nothing.
 
 ### Changes that arrive from outside kblam
 

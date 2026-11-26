@@ -275,13 +275,18 @@ the excerpt stays a K14 error until a use is reviewed or rebound, or the excerpt
 | K13 | a decision the transition table refuses, or one that is not independent: `a closing decision needs someone else` | `--by` must differ from a challenge's `creator`, a task's `creator` and `proponent`, or a use's `proponent` |
 | K14 | `source-challenge-0001 challenges this quoted assertion at` ...: the excerpt quotes an assertion a confirmed challenge covers | edit the finding, or have its use reviewed (`kblam use review source-challenge-0001 F-0012 2 --by NAME --proponent NAME`); where an open use for that excerpt exists, the line names its approval instead (`kblam review decide checked-use-0001 --status approved --by NAME --reason TEXT --expect D`) |
 | K14 | the excerpt quotes the assertion text of another version: `was judged on` one version `and this excerpt quotes its assertion text from another version of that file` | challenge that version too (`kblam challenge new`), or have this use reviewed |
-| K14 | a warning: a line tag's cited range overlaps the assertion's lines, or the finding lists or names the challenged source | read what the finding takes from it; a warning never fails `kblam validate` |
+| K14 | a warning: a line tag's cited range overlaps the assertion's lines, or the finding lists or names the challenged source | read what the finding takes from it; a warning never fails `kblam validate`, which prints it in full only for a finding you staged, changed or created since the last commit and summarizes the others in one count line (`kblam validate --all-warnings` lists them); a current approved use of that finding and challenge settles its warning |
 | K15 | an `open` task's binding no longer matches: the finding's fingerprint or file bytes changed since `kblam task new` bound the task to it | reread the finding, then `kblam review rebind claim-task-0001 --by NAME --reason TEXT --expect D`, with `--reopen` when the task should be left open again |
 | K15 | a `confirmed` or `not_reproduced` task's binding no longer matches, or its effective evidence is gone, or it was never primary | rebind, citing the primary evidence again whatever the old decision cited: `kblam review rebind claim-task-0001 --by NAME --reason TEXT --expect D --evidence PROVENANCE:PATH:LOCATOR` (`--reopen` too, to leave the task open). A `stale` task is never rebound: draft a new one |
 | K15 | an `inconclusive` task's binding no longer matches, or an evidence entry of its decision is unavailable | rebind, and recheck what it cited: `kblam review rebind claim-task-0001 --by NAME --reason TEXT --expect D` (restore those bytes, or cite the replacement with `--evidence PROVENANCE:PATH:LOCATOR`). `inconclusive` needs no primary evidence entry, but it is an effective status all the same: the rebind needs someone independent of the task, unlike an `open` task, which its own creator or proponent may rebind |
 
 Only errors fail `kblam validate`: a warning (exit 0) is not a failure, and a pending task is not a
-failure either. `kblam validate --record --forget-missing` is different from all of the above: it is
+failure either. K14 warnings on findings you did not stage, change or create since the last commit
+are summarized in one count line; `kblam validate --all-warnings` lists them, and a current approved
+use settles its finding and challenge in every mode. When you commit, the pre-commit hook's `kblam
+validate --commit` also names in one line any Jev checks since the last commit that ran on the BM25
+fallback instead of embeddings; that line is informational and refuses nothing.
+`kblam validate --record --forget-missing` is different from all of the above: it is
 "reserved for the coordinator or the user". It forgets a registered ID whose record is gone instead of
 restoring it, and an author never runs it to make a missing-record error go away.
 

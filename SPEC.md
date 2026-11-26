@@ -295,8 +295,10 @@ Rules:
 Runs without the network. Exit status is non-zero on any error. A rule may also report a
 **warning**: printed as `<code> warning <place>: <message>`, never counted as an error and never
 the cause of a non-zero exit, a refused `put` or a Stop block. K1–K12 report no warnings; K13–K15
-(§5.2) do. A rule warning is never an error anywhere; `put` also prints errors it did not introduce
-as warnings (§7), but those remain errors in `validate`. Rule codes:
+(§5.2) do. `validate` prints K14 warnings by §5.2.4's rules: a standing one is summarized in one
+count line, unless `--all-warnings` is given. A rule warning is never an error anywhere; `put` also
+prints errors it did not introduce as warnings (§7), but those remain errors in `validate`. Rule
+codes:
 
 | Code | Rule |
 |---|---|
@@ -903,6 +905,18 @@ it against each confirmed challenge whose key matches its source's:
 An excerpt is **affected** by a challenge when the same-bytes intersection or the version-unproved
 rule matches it, whether or not a use covers it.
 
+**Printing K14 warnings.** `kblam validate` prints a K14 warning in full only when its finding is
+active: staged in `.kblam/staging` (plain validate only), changed against `HEAD`, or new against
+it. Under `--commit` the commit's staged change set decides, and a staging copy is not part of the
+commit. A warning on a finding that is not staged, changed or new — a **standing** warning — is not
+printed; after the warning lines, validate prints one count line, `kblam validate: N K14
+warning(s) on findings that are not staged, changed or new are not shown; run kblam validate
+--all-warnings to list them`, and `--all-warnings` prints the standing warnings in full instead, with
+no count line. A current approved use settles its (finding, challenge) pair in every mode, whichever
+excerpt it names, so validate does not print that warning at all. Errors are never summarized, and
+the exit status is unchanged. With no git repository, or no `HEAD`, the active set is unknown: every
+K14 warning prints in full, as before.
+
 **K15, task bindings.** The claim task schema (§5.2.3); `finding` exists; `claim_fingerprint` and
 `base_file_sha256` match the finding now; a closed task's effective evidence is available.
 `validate` prints an open, well-formed task whose binding matches as a pending line
@@ -1279,7 +1293,10 @@ replaces). Each check's candidate set, with the reasons each matched, is logged 
   and `different_scope` are ID lists; `different_scope` holds every finding with a disjoint scope
   that would otherwise be eligible (under BM25, the linked or nonzero-score ones). `not_raised`
   lists each verdict §6.4's not-raised rule held back, as `verdict`, `existing_id` and `reason`
-  (`depends_on` or `reported`); it is `[]` when there is none.
+  (`depends_on` or `reported`); it is `[]` when there is none. `kblam validate --commit` names, in
+  one line, each finding with a Jev check since the last commit whose `similarity` starts `bm25 (`:
+  only that fallback label counts, and plain `bm25` (the configured mechanism when
+  `embedding_model` is `""`) and `embed` never do.
 
 ### 6.2 Questions per pair
 
@@ -1647,9 +1664,9 @@ prints the kblam version and, for an install that records the commit it was buil
 | `kblam new <topic> "<title>"` | allocate the next ID (below), write a skeleton to `.kblam/staging/F-NNNN-<slug>.md`, print the path |
 | `kblam edit <id>` | copy an existing finding to staging for rewriting in place (P1), record its edit base (below) and print the path; refused while a copy of that ID is staged |
 | `kblam put <file>` | **the only way into `findings/` and the review root**; a `source-challenge-`/`claim-task-`/`checked-use-` file is a record put (§5.2.5). For a finding: validate the KB as it would be after the move + Jev check + move into place + regenerate the index and `tree.hash` (below). A staged file with an existing ID replaces that finding in place (the old file is removed if the slug or topic changed). Any refusal leaves `findings/` unchanged; an I/O failure part-way through is reported by the journal (§5.2.6). A `same_fact` or `cannot_both_be_true` reject on a pair already resolved `distinct` at another state hash installs the finding with an open review item instead (§6.4). A refusal that recorded item(s) adds "The recorded item(s) are listed by kblam items." to its last line, before the skill pointer. |
-| `kblam validate` | all deterministic rules (§5, K13–K15 included) plus open review and unchecked items (an open review item fails, including one a demoted reject leaves, §6.4; open rejected items do not count); prints warnings and pending claim tasks without failing; no network; non-zero exit on failure. Its failure line counts the errors and names the root that holds them: "N error(s) in findings/", "in research-review/", or "in findings/ and research-review/" |
+| `kblam validate [--all-warnings]` | all deterministic rules (§5, K13–K15 included) plus open review and unchecked items (an open review item fails, including one a demoted reject leaves, §6.4; open rejected items do not count); prints warnings and pending claim tasks without failing; the K14 warnings on findings that are not staged, changed or new are summarized in one count line, and `--all-warnings` prints them in full instead and leaves out the count line; no network; non-zero exit on failure. Its failure line counts the errors and names the root that holds them: "N error(s) in findings/", "in research-review/", or "in findings/ and research-review/" |
 | `kblam validate --record` | check (as `kblam check` with no IDs, so this form may ask Jev) the findings not yet checked at their current fingerprint, then, on a clean result, write `tree.hash` for the current tree: the explicit way to accept a legitimate out-of-band change such as `git pull` or `git checkout`. With no `tree.hash` yet, as on a fresh clone, it asks Jev nothing: it runs the full deterministic validation, records a clean tree, marks every finding as accepted from the repository and creates the registry from any review records present (§8 item 3). `--forget-missing` also drops review record IDs whose records are gone from the registry, printing each (§5.2.6). |
-| `kblam validate --commit` | as `kblam validate`, for the commit being made: the rules judge the git index (what the commit will hold), not the working tree, with the checks of §8 item 4; what the pre-commit hook runs. With `--record` it still writes `tree.hash` from the working tree: `tree.hash` records what is on disk. |
+| `kblam validate --commit` | as `kblam validate`, for the commit being made: the rules judge the git index (what the commit will hold), not the working tree, with the checks of §8 item 4; what the pre-commit hook runs. It also names in one line the findings with a Jev check since the last commit that ran on the BM25 fallback instead of embeddings; the line is informational and does not refuse the commit. With `--record` it still writes `tree.hash` from the working tree: `tree.hash` records what is on disk. |
 | `kblam approve-config` | show how `kblam.toml` differs from the last commit (from the template `kblam init` writes when no commit holds it), check it loads, and on an interactive terminal ask a person to approve it for commits on this machine; with no terminal, approve nothing and exit 1 |
 | `kblam check [F-…]` | §6 check of the named findings, or of every finding with no complete check at its current fingerprint; writes nothing under `findings/`; what fires becomes review items, each printed with the earlier resolution and both claims when its pair was resolved distinct before (§6.4) |
 | `kblam check --pending` | re-run the check of each finding with an open unchecked item |
