@@ -15,14 +15,14 @@ import json
 
 import pytest
 
-from kblam import cli, hook, rules, store
+from kblam import approval, cli, hook, rules, store
 from kblam.review_index import generate_review_index
 from kblam.rules import Issue
 from kblam.view import load_view
 
 from conftest import finding_text
-from test_approval import commit, gkb, run  # noqa: F401 (gkb is a fixture)
-from test_k14 import LINE3, TRACE, add_finding, put, sc, use
+from test_approval import commit, git, gkb, run  # noqa: F401 (gkb is a fixture)
+from test_k14 import CLAIM, LINE3, TRACE, add_finding, put, quoted, sc, use
 from test_store import CLAIM_A, fill
 
 FINDING = "findings/calibration/F-0001-motor.md"   # the finding the injected issue is about
@@ -262,6 +262,37 @@ def test_a_kb_outside_git_prints_every_warning_in_full(kb, source_repo, capsys):
     assert "K14 warning(s) on findings" not in out
 
 
+@pytest.fixture
+def unborn_gkb(kb, monkeypatch):
+    """The fixture KB as a git repository with nothing committed yet (git init only, HEAD unborn)."""
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(kb.root.parent / "gitconfig"))
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(kb.root.parent))
+    kb.write(".gitignore", ".kblam/\n")
+    git(kb, "init", "-q")
+    return kb
+
+
+def test_the_first_commit_prints_every_warning_in_full(unborn_gkb, source_repo, capsys):
+    """With no HEAD every finding the index holds is new, so --commit summarizes none of them: the first
+    commit prints both warnings in full, as plain validate does, and neither run prints the count line."""
+    kb = unborn_gkb
+    two_warnings(kb, source_repo)
+    approval.record_approval(kb.cfg, (kb.root / "kblam.toml").read_bytes())  # the first commit adds kblam.toml
+    capsys.readouterr()
+
+    code, out, err = run(kb, capsys, "validate")
+    assert code == 0, out + err
+    assert k14_line(kb, "F-0001-alpha.md") in out and k14_line(kb, "F-0002-beta.md") in out
+    assert "K14 warning(s) on findings" not in out
+
+    git(kb, "add", "-A")
+    code, out, err = run(kb, capsys, "validate", "--commit")
+    assert code == 0, out + err
+    assert k14_line(kb, "F-0001-alpha.md") in out and k14_line(kb, "F-0002-beta.md") in out
+    assert "K14 warning(s) on findings" not in out
+
+
 def test_a_staged_copy_keeps_the_finding_warning_in_full(gkb, source_repo, capsys):
     two_warnings(gkb, source_repo)
     commit(gkb, "findings")
@@ -274,6 +305,26 @@ def test_a_staged_copy_keeps_the_finding_warning_in_full(gkb, source_repo, capsy
     assert k14_line(gkb, "F-0002-beta.md") in out
     assert "F-0001-alpha.md" not in out
     assert COUNT_LINE in out
+
+
+def test_commit_summarizes_a_finding_with_only_a_staging_copy(gkb, source_repo, capsys):
+    """--commit reads the commit's index, and a .kblam/staging copy is not in it: the untouched finding it
+    edits is not active, so its warning is summarized as well (plain validate prints it in full)."""
+    two_warnings(gkb, source_repo)
+    commit(gkb, "findings")
+    gkb.write(".kblam/staging/F-0002-beta.md",
+              (gkb.findings / "calibration" / "F-0002-beta.md").read_bytes())
+    capsys.readouterr()
+
+    code, out, err = run(gkb, capsys, "validate")
+    assert code == 0, out + err
+    assert k14_line(gkb, "F-0002-beta.md") in out and "F-0001-alpha.md" not in out
+    assert COUNT_LINE in out
+
+    code, out, err = run(gkb, capsys, "validate", "--commit")
+    assert code == 0, out + err
+    assert k14_line(gkb, "F-0001-alpha.md") not in out and k14_line(gkb, "F-0002-beta.md") not in out
+    assert COUNT_LINE.replace(": 1 K14", ": 2 K14") in out
 
 
 def test_a_current_use_settles_its_warning_in_both_modes(gkb, source_repo, capsys):
@@ -294,3 +345,28 @@ def test_a_current_use_settles_its_warning_in_both_modes(gkb, source_repo, capsy
     code, out, err = run(gkb, capsys, "challenge", "uses", "source-challenge-0001")
     assert code == 0, out + err
     assert "evidence: warning" in out
+
+
+def test_a_use_settles_a_second_excerpts_range_warning_and_the_evidence_warning(gkb, source_repo, capsys):
+    """Settlement is by (finding, challenge), not by the excerpt the use names: ordinal 1 quotes the
+    challenged line, ordinal 2 cites that same line but quotes only bytes beside the assertion text (a
+    range warning), and evidence lists the source (an evidence warning). The use names ordinal 1, yet
+    both warnings stay hidden in plain validate, under --all-warnings and under --commit."""
+    put(gkb, "source-challenge", sc(source_repo))
+    gkb.add("F-0001", "ratio", CLAIM, evidence=f"[{TRACE}]",
+            body=f"{quoted(f'{TRACE}:3', LINE3)}\n\n{quoted(f'{TRACE}:3', 'Row 102: bytes 0x3A 0x3B')}")
+    put(gkb, "checked-use", use(gkb, ordinal=1))
+    view = load_view(gkb.cfg)
+    gkb.write(f"{view.cfg.review_dir}/INDEX.md", generate_review_index(view))
+    commit(gkb, "records")
+    capsys.readouterr()
+
+    for argv in (("validate",), ("validate", "--all-warnings"), ("validate", "--commit")):
+        code, out, err = run(gkb, capsys, *argv)
+        assert code == 0, out + err
+        assert "K14 warning" not in out and "evidence lists" not in out
+        assert "K14 warning(s) on findings" not in out
+        assert "kblam validate: OK (1 findings)" in out
+    code, out, err = run(gkb, capsys, "challenge", "uses", "source-challenge-0001")
+    assert code == 0, out + err
+    assert "range: warning" in out and "evidence: warning" in out

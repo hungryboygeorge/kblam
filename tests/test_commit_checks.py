@@ -731,24 +731,29 @@ def head_epoch(kb) -> float:
 
 
 def test_validate_commit_names_the_findings_whose_latest_check_fell_back_to_bm25(gkb, capsys):
+    """Sorted by finding ID, not in log order; one name per finding even when its fallbacks lie on both
+    sides of HEAD; and still named when a later check of that finding used embeddings (the lead ruling)."""
     put(gkb, capsys, "F-0001", "motor", CLAIM_A)
     commit(gkb, "F-0001")
     when = head_epoch(gkb)
     lines = [
-        log_record("F-0002", "bm25 (ollama not reachable at http://127.0.0.1:1)", when + 10),
-        log_record("F-0002", "bm25 (the model is missing)", when + 20),   # the latest check for F-0002
-        log_record("F-0003", "embed nomic-embed-text", when + 30),
-        log_record("F-0004", "bm25", when + 40),                         # configured, not a fallback
+        log_record("F-0006", "bm25 (the model is missing)", when - 20),  # before HEAD, beside the one after
+        log_record("F-0006", "bm25 (ollama not reachable)", when + 10),  # the log's first fallback after HEAD
+        log_record("F-0002", "bm25 (ollama not reachable at http://127.0.0.1:1)", when + 20),
+        log_record("F-0002", "bm25 (the model is missing)", when + 30),   # the latest fallback for F-0002
+        log_record("F-0002", "embed nomic-embed-text", when + 40),       # does not clear the fallback
+        log_record("F-0003", "embed nomic-embed-text", when + 50),
+        log_record("F-0004", "bm25", when + 60),                         # configured, not a fallback
         log_record("F-0005", "bm25 (ollama not reachable)", when - 10),   # before the last commit
         "not json",
-        json.dumps({"ts": "not a time", "finding_id": "F-0006", "similarity": "bm25 (x)"}),
+        json.dumps({"ts": "not a time", "finding_id": "F-0008", "similarity": "bm25 (x)"}),
         json.dumps({"finding_id": "F-0007", "similarity": "bm25 (x)"}),
     ]
     gkb.write(".kblam/checks.jsonl", "\n".join(lines) + "\n")
 
     assert validate_commit(gkb, capsys) == (
-        0, "kblam validate: 1 Jev check(s) since the last commit ran on the BM25 fallback, not embeddings: "
-           "F-0002\nkblam validate: OK (1 findings)\n")
+        0, "kblam validate: 2 Jev check(s) since the last commit ran on the BM25 fallback, not embeddings: "
+           "F-0002, F-0006\nkblam validate: OK (1 findings)\n")
     code, out, err = run(gkb, capsys, "validate")
     assert code == 0 and "BM25 fallback" not in out + err
 

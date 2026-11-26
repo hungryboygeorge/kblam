@@ -43,11 +43,13 @@ STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"  # jev.CallLog.write prepends `ts` in this f
 
 
 def fallback_checks_since(cfg: Config, since: float) -> list[str]:
-    """Finding IDs whose latest Jev check after `since` (epoch seconds) used the BM25 fallback.
+    """Finding IDs with a Jev check after `since` (epoch seconds) that ran on the BM25 fallback.
 
-    A fallback is `similarity` starting "bm25 (" — the label a failed embedding attempt leaves.
-    Plain "bm25" is the mechanism a KB with `embedding_model = ""` configured, not a fallback, and
-    never counts. Records are read from .kblam/checks.jsonl; a malformed line is skipped."""
+    The latest fallback record per finding decides; a later embedding record does not clear it, because
+    the line's claim is that a check since `since` ran on the fallback. A fallback is `similarity`
+    starting "bm25 (" — the label a failed embedding attempt leaves. Plain "bm25" is the mechanism a KB
+    with `embedding_model = ""` configured, not a fallback, and never counts. Records are read from
+    .kblam/checks.jsonl; a malformed line is skipped."""
     try:
         lines = (cfg.state_dir / CHECK_LOG_NAME).read_text(encoding="utf-8").splitlines()
     except OSError:
