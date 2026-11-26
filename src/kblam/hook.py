@@ -28,6 +28,7 @@ import os
 import re
 import shlex
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from kblam.config import CONFIG_NAME, RESOLUTIONS_NAME, Config, ConfigError, NoConfig, load_config
@@ -109,24 +110,48 @@ FINDING_NAME_RE = re.compile(r"^F-\d{4,}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$",
 # --- output -------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Decision:
+    """One policy answer, before a hook dialect formats it (M6.12 lane C: Claude Code and OpenCode
+    share the decision and differ only in the JSON they emit).
+
+    kind is "allow" (nothing to say), "deny" (a tool call), "block" (a stop) or "note" (allow, and
+    say why the check did not run). `reason` is the message without the skill pointer, which each
+    emitter adds.
+    """
+    kind: str
+    reason: str = ""
+
+
+ALLOW = Decision("allow")
+
+
+def _note(text: str) -> Decision:
+    """Allow, and tell the user why the check did not run."""
+    return Decision("note", text)
+
+
+def _deny(reason: str) -> Decision:
+    return Decision("deny", reason)
+
+
+def _block(reason: str) -> Decision:
+    return Decision("block", reason)
+
+
 def _emit(payload: dict) -> None:
     sys.stdout.write(json.dumps(payload) + "\n")
 
 
-def _note(event: str, text: str) -> int:
-    """Allow, and tell the user why the hook did not run."""
-    _emit({"systemMessage": f"kblam hook {event}: {text}; allowed"})
-    return 0
-
-
-def _deny(reason: str) -> int:
-    _emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                  "permissionDecisionReason": f"{reason} {SKILL_POINTER}"}})
-    return 0
-
-
-def _block(reason: str) -> int:
-    _emit({"decision": "block", "reason": f"{reason}\n{SKILL_POINTER}"})
+def _format(event: str, decision: Decision) -> int:
+    """Emit Claude Code's JSON for `decision`; a hook always exits 0, even for a deny or a block."""
+    if decision.kind == "deny":
+        _emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                      "permissionDecisionReason": f"{decision.reason} {SKILL_POINTER}"}})
+    elif decision.kind == "block":
+        _emit({"decision": "block", "reason": f"{decision.reason}\n{SKILL_POINTER}"})
+    elif decision.kind == "note":
+        _emit({"systemMessage": f"kblam hook {event}: {decision.reason}; allowed"})
     return 0
 
 
@@ -514,12 +539,13 @@ def _write_targets(tokens: list[str], command_targets, *, redirections: bool = T
 # --- events -------------------------------------------------------------------------------------
 
 
-def _pre_tool_use(cfg: Config, data: dict) -> int:
+def decide_pre_tool(cfg: Config, data: dict) -> Decision:
+    """The PreToolUse policy for one Claude-shaped tool call, shared with OpenCode (M6.12 lane C)."""
     tool, tool_input = data.get("tool_name"), data.get("tool_input")
     if tool not in FILE_TOOLS and tool not in SHELL_TOOLS:
-        return 0
+        return ALLOW
     if not isinstance(tool_input, dict):
-        return _note("PreToolUse", f"no tool_input object for {tool}")
+        return _note(f"no tool_input object for {tool}")
     base, findings, review = _base_dir(data), cfg.findings_path, cfg.review_path
     use = (f"{cfg.findings_dir}/ is written only by kblam put: stage the finding with kblam new <topic> "
            f"\"<title>\" or kblam edit <id>, edit the staged copy under .kblam/staging/, then kblam put it.")
@@ -568,7 +594,7 @@ def _pre_tool_use(cfg: Config, data: dict) -> int:
     if tool in FILE_TOOLS:
         path = tool_input.get(FILE_TOOLS[tool])
         if not isinstance(path, str):
-            return _note("PreToolUse", f"{tool} has no {FILE_TOOLS[tool]} string")
+            return _note(f"{tool} has no {FILE_TOOLS[tool]} string")
         if in_findings(path):
             return _deny(f"kblam: {tool} of {path} denied. {use}")
         if in_review(path):
@@ -581,10 +607,10 @@ def _pre_tool_use(cfg: Config, data: dict) -> int:
             return _deny(f"kblam: {tool} of {path} denied. {RESOLUTIONS_USE}")
         if approvals(path):
             return _deny(f"kblam: {tool} of {path} denied. {APPROVALS_USE}")
-        return 0
+        return ALLOW
     command = tool_input.get("command")
     if not isinstance(command, str):
-        return _note("PreToolUse", f"{tool} has no command string")
+        return _note(f"{tool} has no command string")
     agent = data.get("agent_type")
     gated = (cfg.adjudicators is not None and isinstance(agent, str) and agent != ""
              and agent not in cfg.adjudicators)  # no agent_type: the main session, or a person (§8 item 2)
@@ -596,7 +622,7 @@ def _pre_tool_use(cfg: Config, data: dict) -> int:
             targets, removals = powershell_write_targets(command), powershell_removal_targets(command)
             runs = powershell_kblam_subcommands(command) if gated else []
     except ValueError:
-        return 0  # unbalanced quoting: the shell will refuse it too; the Stop hook covers the rest
+        return ALLOW  # unbalanced quoting: the shell will refuse it too; the Stop hook covers the rest
     reasons = []
     hits = [t for t in targets if in_findings(t)]
     if hits:
@@ -623,7 +649,7 @@ def _pre_tool_use(cfg: Config, data: dict) -> int:
     adjudicated = [c for c in dict.fromkeys(runs) if c in ADJUDICATOR_COMMANDS]
     if adjudicated:
         reasons.append(_gate_reason(cfg, agent, adjudicated))
-    return _deny(" ".join(reasons)) if reasons else 0
+    return _deny(" ".join(reasons)) if reasons else ALLOW
 
 
 def _gate_reason(cfg: Config, agent: str, commands: list[str]) -> str:
@@ -637,7 +663,8 @@ def _gate_reason(cfg: Config, agent: str, commands: list[str]) -> str:
             f"on.")
 
 
-def _stop(cfg: Config, event: str, data: dict) -> int:
+def decide_stop(cfg: Config, event: str, data: dict) -> Decision:
+    """The Stop/SubagentStop policy, shared with OpenCode's idle hook (M6.12 lane C)."""
     from kblam.gitdir import tracked_state, tracked_state_problem
     from kblam.review import check_findings, open_items
     from kblam.rules import errors, validate
@@ -652,13 +679,13 @@ def _stop(cfg: Config, event: str, data: dict) -> int:
 
         stale = old_state(cfg)
         if stale:  # SPEC §7 upgrade: read now, every open item would close and every finding be re-checked
-            return _note(event, f"{old_state_problem(stale)}. The Stop hook checks nothing until then")
+            return _note(f"{old_state_problem(stale)}. The Stop hook checks nothing until then")
     recorded = None if tracked else read_recorded(cfg)
     if recorded is None and not cfg.findings_path.exists() and not cfg.review_path.exists() and not tracked:
-        return 0  # no knowledge base yet
+        return ALLOW  # no knowledge base yet
     digest = tree_digest_v2(load_view(cfg))
     if recorded == (2, cfg.review_dir, digest):
-        return 0
+        return ALLOW
     if recorded is not None:
         check_findings(cfg, None, command=f"hook {event}")
     # else a new clone, or .kblam/ was deleted or is tracked (SPEC §8 item 3): checking every finding with Jev
@@ -671,7 +698,7 @@ def _stop(cfg: Config, event: str, data: dict) -> int:
         lines += [item.describe() for item in open_items(cfg, view)]
     marker = cfg.state_dir / STOP_BLOCK_NAME
     if not lines and not tracked:
-        return 0
+        return ALLOW
     last = marker.read_text(encoding="ascii").strip() if marker.is_file() else None
     # The digest covers both roots, so the hook cannot tell which one changed: when the review root folder
     # exists, the texts name both (SPEC §8 item 3).
@@ -680,15 +707,15 @@ def _stop(cfg: Config, event: str, data: dict) -> int:
         if not review:
             what = ("git still tracks files under .kblam/" if tracked
                     else f"{cfg.findings_dir}/ still fails kblam validate ({len(lines)} failure(s))")
-            return _note(event, f"{what} and {cfg.findings_dir}/ is unchanged since the last block, so the stop "
-                                f"is not blocked again")
+            return _note(f"{what} and {cfg.findings_dir}/ is unchanged since the last block, so the stop "
+                         f"is not blocked again")
         roots = f"neither {cfg.findings_dir}/ nor {cfg.review_dir}/ changed since the last block"
         if tracked:
-            return _note(event, f"git still tracks files under .kblam/, and {roots}, so the stop is not blocked "
-                                f"again. If you cannot do what the block said, tell the user")
-        return _note(event, f"the knowledge base still fails kblam validate ({len(lines)} failure(s)), and {roots}, "
-                            f"so the stop is not blocked again. If you cannot fix the failures through kblam, leave "
-                            f"{cfg.findings_dir}/ and {cfg.review_dir}/ as they are and tell the user")
+            return _note(f"git still tracks files under .kblam/, and {roots}, so the stop is not blocked "
+                         f"again. If you cannot do what the block said, tell the user")
+        return _note(f"the knowledge base still fails kblam validate ({len(lines)} failure(s)), and {roots}, "
+                     f"so the stop is not blocked again. If you cannot fix the failures through kblam, leave "
+                     f"{cfg.findings_dir}/ and {cfg.review_dir}/ as they are and tell the user")
     from kblam.store import atomic_write
 
     atomic_write(marker, (tree_digest_v2(view) + "\n").encode("ascii"))
@@ -714,6 +741,11 @@ def _stop(cfg: Config, event: str, data: dict) -> int:
                   + fix)
 
 
+def _stop(cfg: Config, event: str, data: dict) -> int:
+    """One Stop/SubagentStop call as Claude Code reads it (the decision itself is decide_stop)."""
+    return _format(event, decide_stop(cfg, event, data))
+
+
 def run(event: str, root: Path | None = None) -> int:
     """Answer one hook call. Always exits 0: a deny or block is carried by the JSON on stdout."""
     for stream in (sys.stdin, sys.stdout, sys.stderr):
@@ -722,24 +754,24 @@ def run(event: str, root: Path | None = None) -> int:
     try:
         data = json.loads(sys.stdin.read())
     except (ValueError, OSError) as exc:
-        return _note(event, f"hook input is not JSON ({exc})")
+        return _format(event, _note(f"hook input is not JSON ({exc})"))
     if not isinstance(data, dict):
-        return _note(event, "hook input is not a JSON object")
+        return _format(event, _note("hook input is not a JSON object"))
     if event != "PreToolUse" and event not in STOP_EVENTS:
-        return _note(event, f"unknown event; kblam handles PreToolUse, {', '.join(STOP_EVENTS)}")
+        return _format(event, _note(f"unknown event; kblam handles PreToolUse, {', '.join(STOP_EVENTS)}"))
     try:
         cfg = _config(root, data)
     except NoConfig:
         return 0  # no knowledge base here (hooks configured in a parent directory or a copied settings file)
     except ConfigError as exc:
-        return _note(event, str(exc))
+        return _format(event, _note(str(exc)))
     try:
         if event == "PreToolUse":
-            return _pre_tool_use(cfg, data)
+            return _format(event, decide_pre_tool(cfg, data))
         if event == "SubagentStop" and data.get("agent_type") == "":
             return 0  # an internal agent (prompt suggestions, /btw), not a subagent (SPEC §8 item 3)
         return _stop(cfg, event, data)
     except ConfigError as exc:  # e.g. a [jev] value kblam.toml may not hold (SPEC §9), found by the check
-        return _note(event, str(exc))
+        return _format(event, _note(str(exc)))
     except Exception as exc:  # a hook must never break the agent's work (SPEC §8)
-        return _note(event, f"unexpected {type(exc).__name__}: {exc}")
+        return _format(event, _note(f"unexpected {type(exc).__name__}: {exc}"))

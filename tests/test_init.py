@@ -392,6 +392,149 @@ def test_hook_check_reports_a_hook_that_did_not_run(repo, capsys, monkeypatch):
     assert out.count("did not run (is kblam installed?)") == 4
 
 
+# --- OpenCode (M6.12 lane C) ----------------------------------------------------------------------
+
+
+def opencode_skill_bytes() -> bytes:
+    return init._asset("skills/kblam-write/SKILL.md", "findings", "research-review")
+
+
+def reading_block() -> str:
+    return init._asset(init.OPENCODE_READING_ASSET).decode("utf-8")
+
+
+def test_opencode_option_writes_the_plugin_skill_and_reading_block(repo, capsys, no_hook_check):
+    code, out, err = kblam_init(capsys, "--opencode")
+    assert (code, err) == (0, ""), out + err
+    assert actions(out)[init.OPENCODE_PLUGIN] == "created"
+    assert actions(out)[init.OPENCODE_SKILL] == "created"
+    assert (repo / init.OPENCODE_PLUGIN).read_bytes() == init._asset("opencode/plugin.ts")
+    assert (repo / init.OPENCODE_SKILL).read_bytes() == opencode_skill_bytes()
+    # the fresh repository has no AGENTS.md, so the block goes into the CLAUDE.md the init made
+    text = (repo / "CLAUDE.md").read_text(encoding="utf-8")
+    assert init.GUIDANCE_LINE.format(root="findings") in text
+    assert reading_block() in text
+    assert text.count(init.OPENCODE_READING_BEGIN) == 1 and text.count(init.OPENCODE_READING_END) == 1
+
+
+def test_opencode_skills_are_byte_identical(repo, capsys, no_hook_check):
+    assert kblam_init(capsys, "--opencode")[0] == 0
+    assert (repo / init.OPENCODE_SKILL).read_bytes() == (repo / init.SKILL).read_bytes()
+
+
+def test_opencode_update_is_idempotent_and_refreshes_both_skills(repo, capsys, no_hook_check):
+    assert kblam_init(capsys, "--opencode")[0] == 0
+    code, out, _ = kblam_init(capsys, "--opencode", "--update")
+    assert code == 0
+    for rel in (init.OPENCODE_PLUGIN, init.OPENCODE_SKILL, "CLAUDE.md"):
+        assert actions(out)[rel] == "unchanged", (rel, out)
+    before = snapshot(repo)
+    code, out, _ = kblam_init(capsys, "--opencode", "--update")
+    assert code == 0 and set(actions(out).values()) == {"unchanged"}
+    assert snapshot(repo) == before
+
+    # a local edit to either skill copy is kept until --update rewrites both
+    for rel in (init.SKILL, init.OPENCODE_SKILL):
+        (repo / rel).write_text("# local edit\n", encoding="utf-8")
+    code, out, _ = kblam_init(capsys, "--opencode")
+    assert code == 0 and actions(out)[init.SKILL] == "kept" and actions(out)[init.OPENCODE_SKILL] == "kept"
+    code, out, _ = kblam_init(capsys, "--opencode", "--update")
+    assert code == 0
+    assert actions(out)[init.SKILL] == "updated" and actions(out)[init.OPENCODE_SKILL] == "updated"
+    assert (repo / init.SKILL).read_bytes() == (repo / init.OPENCODE_SKILL).read_bytes() == opencode_skill_bytes()
+
+
+def test_no_opencode_creates_none_of_it(repo, capsys, no_hook_check):
+    (repo / ".opencode").mkdir()                     # the marker that would enable it by default
+    code, out, _ = kblam_init(capsys, "--no-opencode")
+    assert code == 0
+    assert not (repo / init.OPENCODE_PLUGIN).exists() and not (repo / init.OPENCODE_SKILL).exists()
+    assert init.OPENCODE_READING_BEGIN not in (repo / "CLAUDE.md").read_text(encoding="utf-8")
+    assert init.OPENCODE_PLUGIN not in actions(out)
+
+
+@pytest.mark.parametrize("marker", [".opencode", "opencode.json", "opencode.jsonc"])
+def test_a_repository_with_an_opencode_marker_gets_the_files_by_default(repo, capsys, no_hook_check, marker):
+    path = repo / marker
+    if marker == ".opencode":
+        path.mkdir()
+    else:
+        path.write_text("{}\n", encoding="utf-8")
+    code, out, _ = kblam_init(capsys)
+    assert code == 0 and actions(out)[init.OPENCODE_PLUGIN] == "created"
+    assert (repo / init.OPENCODE_SKILL).is_file()
+    assert init.OPENCODE_READING_BEGIN in (repo / "CLAUDE.md").read_text(encoding="utf-8")
+
+
+def test_opencode_is_forced_without_the_binary(repo, capsys, no_hook_check, monkeypatch):
+    monkeypatch.setattr(init.shutil, "which", lambda name: None)   # no PATH detection in init
+    assert kblam_init(capsys, "--opencode")[0] == 0
+    assert (repo / init.OPENCODE_PLUGIN).is_file()
+
+
+def test_the_reading_block_is_upserted_not_duplicated(repo, capsys, no_hook_check):
+    assert kblam_init(capsys, "--opencode")[0] == 0
+    block, path = reading_block(), repo / "CLAUDE.md"
+    text = path.read_text(encoding="utf-8")
+    assert text.count(init.OPENCODE_READING_BEGIN) == 1
+
+    # a hand edit inside the markers is kept without --update and rewritten with it
+    start = text.index(init.OPENCODE_READING_BEGIN)
+    end = text.index(init.OPENCODE_READING_END) + len(init.OPENCODE_READING_END)
+    edited = text[:start] + init.OPENCODE_READING_BEGIN + "\nold block\n" + init.OPENCODE_READING_END + text[end:]
+    path.write_text(edited, encoding="utf-8")
+    code, out, _ = kblam_init(capsys, "--opencode")
+    assert code == 0 and actions(out)["CLAUDE.md"] == "kept"
+    assert "old block" in path.read_text(encoding="utf-8")
+
+    code, out, _ = kblam_init(capsys, "--opencode", "--update")
+    assert code == 0 and actions(out)["CLAUDE.md"] == "updated"
+    text = path.read_text(encoding="utf-8")
+    assert block in text and "old block" not in text and text.count(init.OPENCODE_READING_BEGIN) == 1
+
+
+def test_an_existing_agents_md_receives_the_block_instead_of_claude_md(repo, capsys, no_hook_check):
+    (repo / "AGENTS.md").write_text("# Agents\n\nProject instructions.\n", encoding="utf-8")
+    assert kblam_init(capsys, "--opencode")[0] == 0
+    agents = (repo / "AGENTS.md").read_text(encoding="utf-8")
+    assert init.OPENCODE_READING_BEGIN in agents and agents.startswith("# Agents\n\nProject instructions.\n")
+    assert init.OPENCODE_READING_BEGIN not in (repo / "CLAUDE.md").read_text(encoding="utf-8")
+
+
+def test_an_agents_md_symlink_stays_a_symlink(repo, capsys, no_hook_check):
+    target = repo / "CLAUDE.md"
+    target.write_text("# Claude\n", encoding="utf-8")
+    link = repo / "AGENTS.md"
+    try:
+        os.symlink(target, link)
+    except OSError as exc:  # Windows without the symlink privilege
+        pytest.skip(f"cannot create a symlink here: {exc}")
+    code, out, _ = kblam_init(capsys, "--opencode")
+    assert code == 0
+    assert link.is_symlink() and link.resolve() == target.resolve()
+    text = target.read_text(encoding="utf-8")          # the link's target was written, not the link
+    assert init.OPENCODE_READING_BEGIN in text and init.GUIDANCE_LINE.format(root="findings") in text
+
+
+def test_append_line_follows_a_symlink_too(repo, capsys, no_hook_check):
+    target = repo / "claude-notes.md"
+    target.write_text("# Notes\n", encoding="utf-8")
+    link = repo / "CLAUDE.md"
+    try:
+        os.symlink(target, link)
+    except OSError as exc:  # Windows without the symlink privilege
+        pytest.skip(f"cannot create a symlink here: {exc}")
+    assert kblam_init(capsys)[0] == 0
+    assert link.is_symlink() and target.read_text(encoding="utf-8").endswith(
+        init.GUIDANCE_LINE.format(root="findings") + "\n")
+
+
+def test_write_target_leaves_a_regular_file_alone(tmp_path):
+    path = tmp_path / "CLAUDE.md"
+    path.write_text("x", encoding="utf-8")
+    assert init._write_target(path) == path
+
+
 # --- the kblam.toml template ----------------------------------------------------------------------
 
 

@@ -1207,12 +1207,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_jev_smoke)
     p = sub.add_parser("hook", help="Claude Code hook entry point: reads the hook's JSON on stdin (SPEC §8)")
     p.add_argument("event", metavar="EVENT", help="PreToolUse, Stop or SubagentStop")
+    p = sub.add_parser("opencode-hook",
+                       help="OpenCode plugin entry point: reads one JSON request on stdin")
     p = sub.add_parser("init", help="set up the git repository containing the current directory for kblam: "
                                     "kblam.toml, INDEX.md, .gitattributes, .gitignore, the Claude Code rule, "
                                     "skill and hooks, CLAUDE.md and the git pre-commit hook")
     p.add_argument("--update", action="store_true",
                    help="rewrite the rule, the skill, the hook entries and a kblam pre-commit hook to the "
                         "installed version (kblam.toml is never overwritten)")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--opencode", dest="opencode", action="store_true", default=None,
+                       help="write the OpenCode plugin, skill copy and reading block even when the repository "
+                            "has no .opencode/ or opencode.json(c)")
+    group.add_argument("--no-opencode", dest="opencode", action="store_false", default=None,
+                       help="leave the OpenCode files alone even when the repository has one")
 
     p = sub.add_parser("challenge", help="source challenges (§5.2.5): new or edit stages one, kblam put "
                                          "installs it, pin fixes its source version, kblam review decide "
@@ -1333,6 +1341,10 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "hook":
         return run_hook(args.event, args.root)
+    if args.command == "opencode-hook":
+        from kblam.opencode import run as run_opencode
+
+        return run_opencode(args.root)
     if args.command == "init":
         if args.root is not None:
             print("kblam init: --root is not accepted; run kblam init inside the git repository to set up",
@@ -1340,7 +1352,7 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_USAGE
         from kblam.init import run as run_init
 
-        return run_init(args.update)
+        return run_init(args.update, opencode=args.opencode)
     if args.command == "validate" and args.forget_missing and not args.record:
         # Checked here, before load_config: the flag alone is a usage error, and nothing is read
         print("kblam validate: --forget-missing needs --record", file=sys.stderr)

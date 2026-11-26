@@ -3,7 +3,9 @@
 It writes what the project needs and the user commits: kblam.toml (only if absent), the two indexes and
 the record-ID registry (§5.2.6, §11 step 6: created when missing, from the files present, and never
 replaced), the .gitattributes and .gitignore lines, the reading rule and the write skill, kblam's hook
-entries merged into .claude/settings.json, the CLAUDE.md line (§8.2) and the git pre-commit hook. Those
+entries merged into .claude/settings.json, the CLAUDE.md line (§8.2) and the git pre-commit hook. When
+OpenCode is enabled (a `.opencode/` directory or an `opencode.json(c)`, or --opencode) it also writes
+the plugin, the .opencode skill copy and a compact reading block in AGENTS.md (else CLAUDE.md). Those
 indexes are written by init itself, not through writes.apply, so the only tree.hash line and warning is
 its own. Last it writes `.kblam/tree.hash` in format 2 (§5.2.6 "Upgrade"): created, migrated from
 format 1, updated with a changed review root, or kept, with the message saying what to run instead. It
@@ -39,6 +41,11 @@ ASSETS = Path(__file__).parent / "assets"
 RULE = ".claude/rules/kblam-findings.md"
 SKILL = ".claude/skills/kblam-write/SKILL.md"
 SETTINGS = ".claude/settings.json"
+OPENCODE_PLUGIN = ".opencode/plugins/kblam.ts"
+OPENCODE_SKILL = ".opencode/skills/kblam-write/SKILL.md"
+OPENCODE_READING_ASSET = "opencode/reading.md"
+OPENCODE_READING_BEGIN = "<!-- kblam:opencode-reading:begin -->"
+OPENCODE_READING_END = "<!-- kblam:opencode-reading:end -->"
 PRE_COMMIT_MARKER = "# kblam pre-commit hook"  # the asset's second line; identifies an older kblam version
 KBLAM_COMMAND = "kblam hook"                   # kblam's hook entries are the handlers whose command starts so
 KB_ROOT_TOKEN = "{{kb_root}}"                  # the rule, the skill and the hook entries name the KB root so
@@ -98,10 +105,24 @@ def _write(path: Path, data: bytes, mode: int | None = None) -> None:
     os.chmod(path, mode)
 
 
+def _write_target(path: Path) -> Path:
+    """The file to write for `path`: its resolved target when it is a symlink, so the link itself is kept
+    (an AGENTS.md symlink to CLAUDE.md must stay a link)."""
+    return Path(os.path.realpath(path)) if path.is_symlink() else path
+
+
+def _opencode_repository(repo: Path) -> bool:
+    """OpenCode's project markers: `.opencode/`, `opencode.json` or `opencode.jsonc` (no PATH detection,
+    so the tests are deterministic)."""
+    return ((repo / ".opencode").exists() or (repo / "opencode.json").is_file()
+            or (repo / "opencode.jsonc").is_file())
+
+
 class Init:
-    def __init__(self, repo: Path, update: bool):
+    def __init__(self, repo: Path, update: bool, opencode: bool | None = None):
         self.repo = repo
         self.update = update
+        self.opencode = _opencode_repository(repo) if opencode is None else opencode
         self.status = EXIT_OK
 
     def report(self, action: str, rel: str, note: str = "") -> None:
@@ -142,9 +163,51 @@ class Init:
             new += b"\n"
         if paragraph and new and not new.endswith(b"\n\n"):
             new += b"\n"
-        _write(path, new + "".join(f"{line}\n" for line in missing).encode("utf-8"))
+        _write(_write_target(path), new + "".join(f"{line}\n" for line in missing).encode("utf-8"))
         self.report("updated" if existed else "created", rel,
                     "added the kblam line" if paragraph else f"added {' and '.join(missing)}")
+
+    def upsert_block(self, rel: str, begin: str, end: str, data: bytes) -> None:
+        """Put a marker-delimited block into a markdown file (the OpenCode reading guidance).
+
+        The file is created when missing, and the block appended when the markers are absent. When both
+        markers are present, the span they delimit (markers included) is replaced only with --update and
+        only when its bytes differ. A symlink is followed and its target written, never replaced.
+        """
+        path = self.repo / rel
+        target = _write_target(path)
+        begin, end = begin.encode("utf-8"), end.encode("utf-8")
+        if not target.exists():
+            _write(target, data)
+            self.report("created", rel, "kblam OpenCode reading block")
+            return
+        old = target.read_bytes()
+        body = data.rstrip(b"\n")   # the span holds no trailing newline; the file's own line ending stays
+        start = old.find(begin)
+        stop = old.find(end, start + len(begin)) if start != -1 else -1
+        if start == -1 and stop == -1:
+            new = old
+            if new and not new.endswith(b"\n"):
+                new += b"\n"
+            if new and not new.endswith(b"\n\n"):
+                new += b"\n"
+            _write(target, new + data)
+            self.report("updated", rel, "added the kblam OpenCode reading block")
+            return
+        if start == -1 or stop == -1:
+            self.report("kept", rel, "the kblam OpenCode reading block markers are incomplete; fix them by hand")
+            return
+        current = old[start:stop + len(end)]
+        if current == body:
+            self.report("unchanged", rel, "has the kblam OpenCode reading block")
+        elif self.update:
+            suffix = old[stop + len(end):]
+            ending = b"\n" if not suffix and data.endswith(b"\n") else b""
+            _write(target, old[:start] + body + ending + suffix)
+            self.report("updated", rel, "reading block rewritten to the installed version")
+        else:
+            self.report("kept", rel, "the kblam OpenCode reading block differs from the installed version; "
+                                     "kblam init --update rewrites it")
 
     def findings_index(self, cfg) -> None:
         """The KB root's INDEX.md (SPEC §11 step 6).
@@ -475,7 +538,7 @@ def _validation_clean(cfg, view) -> bool:
     return not rules.errors(rules.validate(view)) and not review.open_items(cfg, view)
 
 
-def run(update: bool, cwd: Path | None = None) -> int:
+def run(update: bool, cwd: Path | None = None, opencode: bool | None = None) -> int:
     """`kblam init`: returns the exit status (0 done; 1 something was refused or a hook did not answer;
     2 not in a git repository or an invalid kblam.toml; 3 lock timeout, from kblam index)."""
     try:
@@ -486,7 +549,7 @@ def run(update: bool, cwd: Path | None = None) -> int:
         if config.exists():
             load_config(root=repo)  # an invalid kblam.toml stops init before anything is written
         print(f"kblam init: {repo}")
-        state = Init(repo, update)
+        state = Init(repo, update, opencode)
         template = _asset(CONFIG_NAME)
         if not config.exists():
             _write(config, template)
@@ -520,6 +583,14 @@ def run(update: bool, cwd: Path | None = None) -> int:
         installed = _hook_entries(cfg.findings_dir, cfg.review_dir)
         state.settings(settings, installed)
         state.append_line("CLAUDE.md", GUIDANCE_LINE.format(root=cfg.findings_dir), paragraph=True)
+        if state.opencode:
+            state.owned_file(OPENCODE_PLUGIN, _asset("opencode/plugin.ts"))
+            state.owned_file(OPENCODE_SKILL, _asset("skills/kblam-write/SKILL.md", cfg.findings_dir,
+                                                    cfg.review_dir))
+            agents = repo / "AGENTS.md"
+            state.upsert_block("AGENTS.md" if agents.exists() or agents.is_symlink() else "CLAUDE.md",
+                               OPENCODE_READING_BEGIN, OPENCODE_READING_END,
+                               _asset(OPENCODE_READING_ASSET))
         if pre_commit.is_relative_to(repo):
             state.pre_commit(pre_commit)
         else:
