@@ -2840,7 +2840,9 @@ The git pre-commit hook (item 4) and the next idle are the backstops.
 `.opencode/plugins/`, never into a global OpenCode directory. Before it spawns kblam, the plugin checks
 the session's directory and each parent for a `kblam.toml` file, the same upward search kblam
 makes; when there is none it returns, with no deny, no block and no warning, so a copy in
-OpenCode's global plugin directory is inert in every other project.
+OpenCode's global plugin directory is inert in every other project. Use the project copy or a
+global copy, not both: both carry the same plugin id, and OpenCode rejects duplicate instance
+plugin ids.
 
 **Deny.** OpenCode's `permission.evaluate` hook is the PreToolUse equivalent. It maps `edit` (which
 covers edit, write and patch) to each target path and `shell` to each command, and the guards that
@@ -2862,8 +2864,8 @@ the reason, so the session keeps working. The `.kblam/stop-block` digest (item 3
 guard, so a session that cannot fix the tree is released as a stopped Claude Code session is. It
 skips a session with background work (`background.length` above zero) and the internal or
 read-only agents `title`, `summary`, `compaction` and `explore`. If a server does not expose
-`experimental.idle`, the plugin logs that and only the permission hook and the pre-commit hook
-apply.
+`experimental.idle`, the plugin logs that and only the permission and shell-tool hooks and the
+pre-commit hook apply.
 
 **Subagents.** A child session's idle is checked in the child, and a block there keeps the child
 working; the child hands back by ending its turn, and the orchestrator relays the result. The

@@ -324,11 +324,14 @@ the writing skill at `.opencode/skills/kblam-write/SKILL.md`, and a short readin
 repository without those markers, and `--no-opencode` leaves them out; `kblam init --update`
 refreshes them. The plugin is installed only under the kblam project's `.opencode/plugins/`, never
 in a global OpenCode folder, and it does nothing in a folder that has no `kblam.toml` in it or
-above it, so a copy in a global plugin folder is inert elsewhere. It only talks to
-`kblam opencode-hook`, so `opencode.json` needs no change; it runs `kblam.exe` on Windows and
-`kblam` elsewhere from `PATH`, and `KBLAM_BIN` names another executable. An OpenCode server that is
-already running may need `opencode service restart`, or `opencode reload`, before it discovers the
-new files.
+above it, so a copy in a global plugin folder is inert elsewhere. Use the project copy or a global
+copy, not both, since both carry the same plugin id. The gate uses the folder the session started
+in, so a session started outside the knowledge base is not checked even if it writes into one by an
+absolute path; that knowledge base's pre-commit hook and `kblam validate` are still the backstop.
+It only talks to `kblam opencode-hook`, so `opencode.json` needs no change; it runs `kblam.exe` on
+Windows and `kblam` elsewhere from `PATH`, and `KBLAM_BIN` names another executable. An OpenCode
+server that is already running may need `opencode service restart`, or `opencode reload`, before
+it discovers the new files.
 
 Then `[kb] scopes` in `kblam.toml` needs to name the products, versions or components the project's
 findings apply to. Once the hooks are active they deny agents any edit to `kblam.toml`, since it
