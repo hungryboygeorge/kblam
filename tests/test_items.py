@@ -57,10 +57,20 @@ def test_items_lists_every_open_item_reconciled_against_the_tree(kb, capsys):
     capsys.readouterr()
 
     assert run(kb, "items") == 0
-    assert capsys.readouterr().out.splitlines() == [i.describe() for i in listed] + [
+    expected = [listed[0].describe(), listed[1].describe(True), listed[2].describe()]
+    assert capsys.readouterr().out.splitlines() == expected + [
         "kblam items: 3 open item(s) (1 review, 1 rejected, 1 unchecked); open review and unchecked items fail "
         "kblam validate, rejected ones do not"]
     assert (kb.cfg.state_dir / "review.jsonl").read_bytes() == raw  # read-only
+
+    # D49: the rejected item whose finding is gone and is no longer staged is closed by the command its line names
+    capsys.readouterr()
+    assert run(kb, "resolve", listed[1].id, "--withdrawn", "the finding was withdrawn") == 0
+    capsys.readouterr()
+    assert run(kb, "items") == 0
+    out = capsys.readouterr().out
+    assert listed[1].id not in out
+    assert out.splitlines()[-1].startswith("kblam items: 2 open item(s) (1 review, 1 unchecked)")
 
 
 def test_items_with_nothing_open_says_so(kb, capsys):

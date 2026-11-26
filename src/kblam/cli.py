@@ -571,18 +571,31 @@ def _cmd_audit(cfg, args) -> int:
 
 
 def _cmd_resolve(cfg, args) -> int:
-    if args.distinct is not None and args.reaffirm:
-        print("kblam resolve: give --distinct REASON or --reaffirm, not both", file=sys.stderr)
+    given = [name for name, value in (("--distinct", args.distinct is not None), ("--reaffirm", args.reaffirm),
+                                      ("--withdrawn", args.withdrawn is not None)) if value]
+    if len(given) > 1:
+        print("kblam resolve: give only one of --distinct REASON, --reaffirm or --withdrawn REASON",
+              file=sys.stderr)
         return EXIT_USAGE
-    if args.distinct is None and not args.reaffirm:
-        print("kblam resolve: give --distinct REASON to say why Jev misread the item, or --reaffirm to re-record "
-              "the pair's earlier distinct resolution", file=sys.stderr)
+    if not given:
+        print("kblam resolve: give --distinct REASON to say why Jev misread the item, --reaffirm to re-record "
+              "the pair's earlier distinct resolution, or --withdrawn REASON to close a rejected item whose "
+              "finding was withdrawn", file=sys.stderr)
         return EXIT_USAGE
-    for item in resolve(cfg, args.id, args.distinct, reaffirm=args.reaffirm):
+    if args.merged_into is not None and args.withdrawn is None:
+        print("kblam resolve: --merged-into goes with --withdrawn", file=sys.stderr)
+        return EXIT_USAGE
+    reason = args.withdrawn if args.withdrawn is not None else args.distinct
+    for item in resolve(cfg, args.id, reason, reaffirm=args.reaffirm, withdrawn=args.withdrawn is not None,
+                        merged_into=args.merged_into):
         print(f"kblam resolve: closed {item.id} ({item.verdict} {item.new_id}"
               + (f" vs {item.existing_id}" if item.existing_id else "") + f"): {item.close_reason}")
-    print(f"kblam resolve: recorded the resolution in {cfg.resolutions_path.name}; commit it, so every clone of "
-          f"the repository has it")
+    if args.withdrawn is not None:
+        print("kblam resolve: the withdrawal is recorded in .kblam/review.jsonl; nothing is added to "
+              "kblam.resolutions.jsonl")
+    else:
+        print(f"kblam resolve: recorded the resolution in {cfg.resolutions_path.name}; commit it, so every clone of "
+              f"the repository has it")
     return EXIT_OK
 
 
@@ -1161,17 +1174,26 @@ def build_parser() -> argparse.ArgumentParser:
                                      "'not raised'")
     p.set_defaults(func=_cmd_audit)
     p = sub.add_parser("resolve", help="close a review or rejected item that Jev misread, recording why in "
-                                       "kblam.resolutions.jsonl (an adjudicator's command)")
+                                       "kblam.resolutions.jsonl, or close a rejected item whose finding was "
+                                       "withdrawn, recording why in .kblam/review.jsonl only (an adjudicator's "
+                                       "command)")
     p.add_argument("id", metavar="R-XXXXXXXX")
     p.add_argument("--distinct", metavar="REASON",
                    help="why Jev misread the item, for a later reader; its sides are not raised again until a "
-                        "claim or scope changes; give this or --reaffirm")
+                        "claim or scope changes, and the resolution is recorded in kblam.resolutions.jsonl; give "
+                        "this, --reaffirm or --withdrawn")
     p.add_argument("--reaffirm", action="store_true",
                    help="re-record the pair's earlier distinct resolution at the findings' current versions, "
-                        "quoting its reason; for an open review item, of any verdict except a quantity_conflict, "
-                        "that Jev raised again after a claim or scope edit that leaves the two facts distinct; a "
-                        "revision or rejected item, or a pair never resolved distinct, is refused with the step "
-                        "that works")
+                        "quoting its reason, in kblam.resolutions.jsonl; for an open review item, of any verdict "
+                        "except a quantity_conflict, that Jev raised again after a claim or scope edit that leaves "
+                        "the two facts distinct; a revision or rejected item, or a pair never resolved distinct, is "
+                        "refused with the step that works")
+    p.add_argument("--withdrawn", metavar="REASON", dest="withdrawn",
+                   help="why the finding of a rejected item was withdrawn and will not be installed; closes only "
+                        "that item, in .kblam/review.jsonl, and adds nothing to kblam.resolutions.jsonl")
+    p.add_argument("--merged-into", metavar="F-NNNN", dest="merged_into",
+                   help="with --withdrawn: the finding that now states what the withdrawn one stated; recorded in "
+                        "the close reason")
     p.set_defaults(func=_cmd_resolve)
     p = sub.add_parser("rm", help="remove a finding after a merge moved everything it stated into another one "
                                   "(an adjudicator's command); the reason goes in the commit message")

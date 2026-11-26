@@ -76,7 +76,7 @@ class ReviewItem:
     def close(self, reason: str) -> None:
         self.status, self.closed, self.close_reason = "closed", _now(), reason
 
-    def describe(self) -> str:
+    def describe(self, withdrawable: bool = False) -> str:
         if self.kind == "unchecked":
             return (f"unchecked {self.id} {self.new_id}: {self.message}; run kblam check --pending once Jev "
                     f"is reachable")
@@ -90,6 +90,11 @@ class ReviewItem:
                    if self.verdict == REVISION else "the two findings state distinct facts")
         stop = "" if self.message.endswith((".", "?", "!")) else "."  # a message may be whole sentences
         if self.kind == "rejected":
+            if withdrawable:
+                return (f"rejected {self.id} {shown}: {self.message}{stop} The put was refused, and {self.new_id} "
+                        f"is no longer staged: send {self.id} to the librarian, which closes it only when "
+                        f"{self.new_id} will not be installed "
+                        f"(kblam resolve {self.id} --withdrawn \"<reason>\")")
             return (f"rejected {self.id} {shown}: {self.message}{stop} The put was refused: send {self.id} to the "
                     f"librarian, which resolves it only when {misread} "
                     f"(kblam resolve {self.id} --distinct \"<reason>\")")
@@ -479,7 +484,7 @@ def audit(cfg: Config, *, client_factory=None) -> list[Recorded]:
 
 
 def _state_in_tree(cfg: Config, item: ReviewItem, findings: dict[str, Finding], fps: dict[str, str],
-                   finding_id: str, fp: str) -> str:
+                   finding_id: str, fp: str, *, withdraw_hint: bool = False) -> str:
     """The state hash of one side of an item recorded before M6.10, which carries none: the state of
     `finding_id` in the tree, when it is there at the item's fingerprint. The fingerprint covers the
     claim and the scope, so that is the state Jev was asked about."""
@@ -487,6 +492,13 @@ def _state_in_tree(cfg: Config, item: ReviewItem, findings: dict[str, Finding], 
         return Side.of(findings[finding_id], "").state_hash  # the state hash reads no fingerprint
     staged = _staged_finding(cfg, finding_id)
     if staged is None:
+        if withdraw_hint:
+            raise ReviewError(
+                f"{item.id} was recorded by an older kblam, without the state hash a resolution records for "
+                f"{finding_id}, and {finding_id} is not in the knowledge base at the fingerprint the item was raised "
+                f"at ({fp}), and no staged copy is left, so neither --reaffirm nor --distinct can close it. If "
+                f"{item.new_id} was withdrawn and will not be installed, run kblam resolve {item.id} --withdrawn "
+                f"REASON")
         raise ReviewError(
             f"{item.id} was recorded by an older kblam, without the state hash a resolution records for "
             f"{finding_id}, and {finding_id} is not in the knowledge base at the fingerprint the item was raised "
@@ -522,6 +534,14 @@ def _staged_finding(cfg: Config, finding_id: str) -> str | None:
     return _shell_word(display_path(cfg, path))
 
 
+def withdrawable(cfg: Config, item: ReviewItem, view: KBView) -> bool:
+    """A rejected item `kblam resolve --withdrawn` can close: its finding was never installed and no staged
+    copy is left."""
+    return (item.kind == "rejected" and item.open
+            and _staged_path(cfg, item.new_id) is None
+            and not any(f.file_id == item.new_id for f in view.findings))
+
+
 def _staged_finding_at(cfg: Config, path: Path) -> Finding | None:
     """The staged finding at `path`, read and parsed, or None when the file cannot be read or parsed."""
     from kblam.store import display_path  # avoid an import cycle: store imports review
@@ -541,7 +561,7 @@ def _staged_matches(cfg: Config, path: Path, recorded: str) -> bool:
 
 
 def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
-            reaffirm: bool = False) -> list[ReviewItem]:
+            reaffirm: bool = False, withdrawn: bool = False, merged_into: str | None = None) -> list[ReviewItem]:
     """`kblam resolve <id> --distinct "<reason>"`: close a review or rejected item that Jev misread and
     append its resolution to the committed kblam.resolutions.jsonl (§6.4 Resolutions), so its sides are
     not raised again, on any clone, until a claim or scope changes: `distinct` on both sides' (ID, state
@@ -554,7 +574,13 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
     again at the item's current state hashes, quoting the first reason and date rather than asking an
     adjudicator to retype them: for an item Jev raised again after a claim or scope edit that leaves the two
     facts distinct. Only a review item on a pair can be reaffirmed (a revision item has one side; a rejected
-    item's finding is not installed, so --distinct is the command that puts it through)."""
+    item's finding is not installed, so --distinct is the command that puts it through).
+
+    With `withdrawn`, `reason` says why the rejected item's finding was withdrawn and will not be installed:
+    `kblam resolve <id> --withdrawn "<reason>"` closes that one item, in this machine's .kblam/review.jsonl
+    only, and writes nothing to kblam.resolutions.jsonl. It applies only to a rejected item whose finding was
+    never installed and whose staged copy is gone; `merged_into` names the finding that now states what it
+    stated, for a later reader."""
     if reason is not None:
         reason = " ".join(reason.split())
     with locked(cfg, f"resolve {item_id}", mutating=False):
@@ -578,6 +604,47 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
                 f"{item.new_id} and {item.existing_id} give one named quantity different values. If the two "
                 f"findings measure different things, rename the quantity in one of them; otherwise edit a finding "
                 f"so they give one value (kblam edit {item.existing_id} or kblam edit {item.new_id})")
+        if withdrawn:
+            if item.kind == "unchecked":
+                raise ReviewError(f"{item_id} is an unchecked item; it closes when kblam check --pending gets an "
+                                  f"answer to every Jev question")
+            if item.kind != "rejected":
+                misread = (f"{item.new_id} states a fact directly rather than correcting an earlier claim"
+                           if item.verdict == REVISION else "the two findings state distinct facts")
+                raise ReviewError(
+                    f"{item_id} is a {item.kind} item, whose finding is in the knowledge base, so --withdrawn does "
+                    f"not apply. If {misread}, run kblam resolve {item_id} --distinct REASON")
+            if not reason:
+                raise ReviewError(f"--withdrawn needs a reason: say why {item.new_id} was withdrawn and will not "
+                                  f"be installed")
+            if merged_into is not None:
+                if not ID_RE.match(merged_into):
+                    raise ReviewError(f"--merged-into {merged_into!r} is not a finding ID like F-0137")
+                if merged_into == item.new_id:
+                    raise ReviewError(
+                        f"--merged-into names the finding that now states what {item.new_id} stated, so it cannot "
+                        f"be {item.new_id} itself")
+            if _staged_path(cfg, item.new_id) is not None:
+                shown = _staged_finding(cfg, item.new_id)
+                raise ReviewError(
+                    f"{item_id} is a rejected item whose staged {item.new_id} is still there; run kblam put "
+                    f"{shown}: a put that goes in closes it, and one that is refused prints the item to resolve")
+            if any(f.file_id == item.new_id for f in view.findings):
+                if fps.get(item.new_id) != item.new_fp:
+                    # the installed copy is at another fingerprint, so --distinct would fail at _state_in_tree
+                    step = "Leave it as it is and tell the user"
+                elif item.verdict == REVISION:
+                    step = (f"If {item.new_id} states a fact directly rather than correcting an earlier claim, run "
+                            f"kblam resolve {item_id} --distinct REASON")
+                else:
+                    step = (f"If the two findings state distinct facts, run kblam resolve {item_id} --distinct "
+                            f"REASON")
+                raise ReviewError(
+                    f"{item_id} is a rejected item, and {item.new_id} is in the knowledge base, so its side was not "
+                    f"withdrawn. {step}")
+            item.close(f"withdrawn: {reason}" + (f" (merged into {merged_into})" if merged_into else ""))
+            save_items(cfg, items)
+            return [item]
         revision = item.verdict == REVISION
         sides = [(item.new_id, item.new_fp, item.new_state)]
         if not revision:
@@ -604,6 +671,12 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
                             f"a resolution needs; the put was refused, so there is nothing to reaffirm, and the "
                             f"staged {item.new_id} has changed since. Run kblam put {staged}: the put closes "
                             f"{item_id}, and a put that is still refused prints the new item to resolve") from None
+                    if withdrawable(cfg, item, view):
+                        raise ReviewError(
+                            f"{item_id} is a rejected item recorded by an older kblam, without the state hashes a "
+                            f"resolution needs, and its finding is no longer staged at that version, so neither "
+                            f"--reaffirm nor --distinct can close it. If {item.new_id} was withdrawn and will not be "
+                            f"installed, run kblam resolve {item_id} --withdrawn REASON") from None
                     raise ReviewError(
                         f"{item_id} is a rejected item recorded by an older kblam, without the state hashes a "
                         f"resolution needs, and its finding is no longer staged at that version, so neither "
@@ -629,7 +702,8 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
             raise ReviewError(f"--distinct needs a reason: say why {item.new_id} states a fact directly rather "
                               f"than correcting an earlier claim" if revision else
                               "--distinct needs a reason: say why the two findings state different facts")
-        states = [(finding_id, state or _state_in_tree(cfg, item, findings, fps, finding_id, fp))
+        states = [(finding_id, state or _state_in_tree(cfg, item, findings, fps, finding_id, fp,
+                                                       withdraw_hint=withdrawable(cfg, item, view)))
                   for finding_id, fp, state in sides]
         kind = resolutions.NOT_REVISION if revision else resolutions.DISTINCT
         resolutions.append(cfg, resolutions.resolution(kind, states, reason))

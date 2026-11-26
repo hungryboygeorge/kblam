@@ -8,8 +8,8 @@
   rewording to get past the check, which the skill forbids; the adjudicator reads both findings to tell
   which. `put` records the fingerprint that went in (`closed_fp`) when it closes a rejected item.
 - `--stats` counts each verdict's closed items, closed as distinct (`kblam resolve --distinct` or
-  `--reaffirm`) (a false alarm) or otherwise (an edit, a merge or a removal), and applies §10.7: once 20 of
-  the items a verdict is judged on have closed, recalibrating it is due when the distinct share exceeds its
+  `--reaffirm`) (a false alarm) or otherwise (an edit, a merge, a removal or a withdrawal), and applies §10.7: once
+  20 of the items a verdict is judged on have closed, recalibrating it is due when the distinct share exceeds its
   mode's bar.
 """
 
@@ -122,7 +122,7 @@ def listing_lines(cfg: Config, items: list[ReviewItem], view: KBView) -> list[st
     ledger, cache = resolutions.load(cfg), {}
     lines = []
     for item in items:
-        lines.append(item.describe())
+        lines.append(item.describe(review.withdrawable(cfg, item, view)))
         lines += [f"  {line}" for line in review.history_lines(cfg, item, view, ledger, cache)]
     return lines + [
         f"kblam items: {len(items)} open item(s) ({', '.join(f'{n} {kind}' for kind, n in counts if n)}); open "
