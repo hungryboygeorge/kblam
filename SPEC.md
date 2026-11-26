@@ -1434,12 +1434,13 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
     all. The reason is recorded in `.kblam/review.jsonl` as the item's close reason,
     `withdrawn: <reason>`, with ` (merged into F-NNNN)` appended when `--merged-into` names the
     finding that now states what the withdrawn one stated; `--merged-into` takes a finding ID, not
-    the item's own. Nothing is added to `kblam.resolutions.jsonl`, because a withdrawal is not a
-    judgment that the two findings state distinct facts, so the pair may be raised again later.
+    the item's own new ID. Nothing is added to `kblam.resolutions.jsonl`, because a withdrawal is
+    not a judgment that the two findings state distinct facts, so the pair may be raised again later.
     `--withdrawn` closes only that item. It is refused while the staged copy is still there, naming
     `kblam put` of that file (a put that goes in closes the item, and a refused put prints the item
     to resolve), and while the finding is installed, naming `--distinct` when the installed copy is
-    at the item's fingerprint and otherwise saying to leave it as it is and tell the user.
+    at the item's fingerprint and the other side is readable at its recorded fingerprint (or the item
+    records its state hash), and otherwise saying to leave it as it is and tell the user.
   - The author never resolves its own rejected item: it sends the ID to the adjudicator (§8.1) and
     carries on. The adjudicator resolves it (below) only when Jev misread it; a put of the
     unchanged staged finding then reports that verdict as "resolved as distinct, not raised" and

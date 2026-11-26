@@ -839,7 +839,7 @@ def test_reaffirm_refuses_an_older_rejected_item_with_no_staged_copy(jkb, capsys
         f"F-0002 was withdrawn and will not be installed, run kblam resolve {item.id} --withdrawn REASON\n")
     assert snapshot(jkb) == before and open_ids(jkb) == [item.id]
 
-    # the pilot case in miniature: --withdrawn closes it, and the ledger is untouched
+    # the field case in miniature: --withdrawn closes it, and the ledger is untouched
     assert run(jkb, "resolve", item.id, "--withdrawn", REASON) == 0
     closed, = load_items(jkb.cfg)
     assert (closed.status, closed.close_reason) == ("closed", f"withdrawn: {REASON}")
@@ -931,6 +931,85 @@ def test_withdrawn_refuses_an_installed_finding(jkb, capsys):
         f"kblam resolve: {old.id} is a rejected item, and F-0002 is in the knowledge base, so its side was not "
         f"withdrawn. Leave it as it is and tell the user\n")
     assert f"resolve {old.id}" not in err
+
+
+def test_withdrawn_refuses_a_review_item_and_names_a_distinct_that_works(jkb, capsys):
+    """D49: --withdrawn is for a rejected item. A review item's finding is in the knowledge base, so the
+    refusal names the --distinct that works, and the refusal writes neither file."""
+    item_id = restated(jkb)  # a put accepted with an open review item, not a refused rejected put
+    item, = load_items(jkb.cfg)
+    assert (item.kind, item.open) == ("review", True)
+    before = seed_ledger(jkb)
+    capsys.readouterr()
+
+    assert run(jkb, "resolve", item_id, "--withdrawn", REASON) == 1
+    assert capsys.readouterr().err == (
+        f"kblam resolve: {item_id} is a review item, whose finding is in the knowledge base, so --withdrawn does "
+        f"not apply. If the two findings state distinct facts, run kblam resolve {item_id} --distinct REASON\n")
+    assert snapshot(jkb) == before and open_ids(jkb) == [item_id]  # the refusal wrote nothing
+
+    # D49: the --distinct the message names closes it
+    assert run(jkb, "resolve", item_id, "--distinct", REASON) == 0
+    closed, = load_items(jkb.cfg)
+    assert (closed.status, closed.close_reason) == ("closed", f"distinct: {REASON}")
+    assert open_ids(jkb) == []
+
+
+def test_an_older_installed_rejected_item_keeps_the_leave_it_text(jkb, capsys):
+    """D49: an older rejected item whose installed finding is at another fingerprint has no close at all,
+    so --distinct and --reaffirm say to leave it as it is, and neither names --withdrawn."""
+    jkb.add("F-0001", "motor", E1)
+    jkb.add("F-0002", "drift", N)
+    fps = current_fingerprints(load_view(jkb.cfg))
+    item = ReviewItem("R-00000003", "rejected", "open", "F-0002", "00000000000d", "F-0001", fps["F-0001"],
+                      "same_fact", message="m", created="t")  # recorded before M6.10: no state hashes
+    save_items(jkb.cfg, [item])
+    before = seed_ledger(jkb)
+    capsys.readouterr()
+
+    assert run(jkb, "resolve", item.id, "--distinct", REASON) == 1
+    err = capsys.readouterr().err
+    assert err == (
+        f"kblam resolve: {item.id} was recorded by an older kblam, without the state hash a resolution records for "
+        f"F-0002, and F-0002 is not in the knowledge base at the fingerprint the item was raised at "
+        f"({item.new_fp}), and no staged copy is left, so neither --reaffirm nor --distinct can close it yet. "
+        f"Leave it as it is and tell the user\n")
+    assert "--withdrawn" not in err
+
+    assert run(jkb, "resolve", item.id, "--reaffirm") == 1
+    err = capsys.readouterr().err
+    assert err == (
+        f"kblam resolve: {item.id} is a rejected item recorded by an older kblam, without the state hashes a "
+        f"resolution needs, and its finding is no longer staged at that version, so neither --reaffirm nor "
+        f"--distinct can close it yet. Leave it as it is and tell the user\n")
+    assert "--withdrawn" not in err
+    assert snapshot(jkb) == before and open_ids(jkb) == [item.id]  # both refusals wrote nothing
+
+
+def test_withdrawn_says_leave_it_when_the_other_side_moved(jkb, capsys):
+    """D49: the installed copy is at the item's fingerprint, but the older item records no state hash for the
+    other side and that side moved, so --distinct would fail at _state_in_tree: --withdrawn must say to leave
+    it as it is, not name a --distinct that fails."""
+    jkb.add("F-0001", "motor", E1)
+    jkb.add("F-0002", "drift", N)
+    fps = current_fingerprints(load_view(jkb.cfg))
+    item = ReviewItem("R-00000004", "rejected", "open", "F-0002", fps["F-0002"], "F-0001", fps["F-0001"],
+                      "same_fact", message="m", created="t")  # recorded before M6.10: no state hashes
+    save_items(jkb.cfg, [item])
+    assert rewrite(jkb, "F-0001", E1, E1_EDITED).ok  # the existing side moves after the item was recorded
+    item, = load_items(jkb.cfg)
+    assert (item.existing_state, item.new_state) == (None, None)
+    assert item.existing_fp != current_fingerprints(load_view(jkb.cfg))["F-0001"]
+    before = seed_ledger(jkb)
+    capsys.readouterr()
+
+    assert run(jkb, "resolve", item.id, "--withdrawn", REASON) == 1
+    err = capsys.readouterr().err
+    assert err == (
+        f"kblam resolve: {item.id} is a rejected item, and F-0002 is in the knowledge base, so its side was not "
+        f"withdrawn. Leave it as it is and tell the user\n")
+    assert "--distinct" not in err
+    assert snapshot(jkb) == before and open_ids(jkb) == [item.id]  # the refusal wrote nothing
 
 
 def test_withdrawn_reason_merged_into_and_mode_checks(jkb, capsys):

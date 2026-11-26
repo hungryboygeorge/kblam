@@ -605,9 +605,6 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
                 f"findings measure different things, rename the quantity in one of them; otherwise edit a finding "
                 f"so they give one value (kblam edit {item.existing_id} or kblam edit {item.new_id})")
         if withdrawn:
-            if item.kind == "unchecked":
-                raise ReviewError(f"{item_id} is an unchecked item; it closes when kblam check --pending gets an "
-                                  f"answer to every Jev question")
             if item.kind != "rejected":
                 misread = (f"{item.new_id} states a fact directly rather than correcting an earlier claim"
                            if item.verdict == REVISION else "the two findings state distinct facts")
@@ -630,8 +627,11 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
                     f"{item_id} is a rejected item whose staged {item.new_id} is still there; run kblam put "
                     f"{shown}: a put that goes in closes it, and one that is refused prints the item to resolve")
             if any(f.file_id == item.new_id for f in view.findings):
-                if fps.get(item.new_id) != item.new_fp:
-                    # the installed copy is at another fingerprint, so --distinct would fail at _state_in_tree
+                # --distinct fails at _state_in_tree when either side is not in the tree at the item's
+                # fingerprint and the item records no state hash for it
+                other_side_moved = (item.existing_id is not None and item.existing_state is None
+                                    and fps.get(item.existing_id) != item.existing_fp)
+                if fps.get(item.new_id) != item.new_fp or other_side_moved:
                     step = "Leave it as it is and tell the user"
                 elif item.verdict == REVISION:
                     step = (f"If {item.new_id} states a fact directly rather than correcting an earlier claim, run "

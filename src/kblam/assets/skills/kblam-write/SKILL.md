@@ -414,8 +414,9 @@ it was raised by an earlier check, audit or refused put; that is still the item 
   finding is not installed) and a pair never resolved distinct are refused, each with the step that
   works. A rejected item an older kblam recorded without state hashes says either to put the staged
   file again or, when no staged copy is left and the finding was withdrawn, to run
-  `kblam resolve R-… --withdrawn "<reason>"`; when the finding is installed at another fingerprint
-  it still says to leave it as it is and tell the user.
+  `kblam resolve R-… --withdrawn "<reason>"`; when the installed copy or the other side has moved
+  since the item was recorded, where the item has no state hash for that side, it still says to leave
+  it as it is and tell the user.
 - `kblam items --reworded` lists each rejected item whose finding later went in changed while the
   other finding stayed as it was: the correction the reject asked for, or rewording to get past it.
   Read which.
