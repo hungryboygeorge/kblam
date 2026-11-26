@@ -88,17 +88,18 @@ class ReviewItem:
         # finding states a fact directly
         misread = (f"{self.new_id} states a fact directly rather than correcting an earlier claim"
                    if self.verdict == REVISION else "the two findings state distinct facts")
+        stop = "" if self.message.endswith((".", "?", "!")) else "."  # a message may be whole sentences
         if self.kind == "rejected":
-            return (f"rejected {self.id} {shown}: {self.message}. The put was refused: send {self.id} to the "
+            return (f"rejected {self.id} {shown}: {self.message}{stop} The put was refused: send {self.id} to the "
                     f"librarian, which resolves it only when {misread} "
                     f"(kblam resolve {self.id} --distinct \"<reason>\")")
         if self.verdict == QUANTITY_CONFLICT:
-            return (f"review {self.id} {shown}: {self.message}. Edit a finding: if the two findings measure "
+            return (f"review {self.id} {shown}: {self.message}{stop} Edit a finding: if the two findings measure "
                     f"different things, rename the quantity in one of them; otherwise make them give one value")
         if self.verdict == REVISION:
-            return (f"review {self.id} {shown}: {self.message}. Edit a finding, or if {misread}: "
+            return (f"review {self.id} {shown}: {self.message}{stop} Edit a finding, or if {misread}: "
                     f"kblam resolve {self.id} --distinct \"<reason>\"")
-        return (f"review {self.id} {shown}: {self.message}. Edit a finding, or if they are distinct: "
+        return (f"review {self.id} {shown}: {self.message}{stop} Edit a finding, or if they are distinct: "
                 f"kblam resolve {self.id} --distinct \"<reason>\"")
 
 

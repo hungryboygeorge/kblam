@@ -149,6 +149,16 @@ def test_revision_fires_at_its_boundary(jkb, noul, fires):
     assert kinds(result) == ([("revision", "reject")] if fires else [])
 
 
+def test_a_revision_message_names_the_wording_that_triggers_it(jkb):
+    """F17: the message says which wording tends to read as a correction, and gives one positive rewrite."""
+    jkb.fake.nouls[N] = 0.8
+    verdict, = do_put(jkb, stage(jkb, "F-0001", "drift", N)).check.verdicts
+    assert verdict.message == (
+        "this reads as a correction; rewrite the original finding instead. A negation opener (\"X does not "
+        "carry Y\") or \"the KB states the opposite:\" can trigger this; state the current fact directly, for "
+        "example \"X carries Z\".")
+
+
 def test_low_confidence_band_on_and_off(jkb):
     jkb.add("F-0001", "motor", E1)
     jkb.fake.relations[(E1, N)] = ("compatible_same_subject", 0.6, 0.40)
@@ -517,6 +527,7 @@ def test_a_refused_put_records_a_rejected_item_that_validate_ignores(jkb, capsys
     assert (item.new_id, item.existing_id) == ("F-0002", "F-0001")
     assert re.fullmatch(r"R-[0-9a-f]{8}", item.id)
     assert f"rejected {item.id} same_fact F-0002 vs F-0001 (p 0.93, confidence 0.91): {item.message}" in out
+    assert "The recorded item(s) are listed by kblam items." in out  # F7: where the refused put's item is
     assert staged.exists() and not (jkb.findings / "calibration" / "F-0002-drift.md").exists()
 
     assert run(jkb, "validate") == 0  # the finding is staged, so the item never fails validate
@@ -1113,9 +1124,11 @@ def test_a_second_refused_put_names_the_open_rejected_item(jkb, capsys):
     capsys.readouterr()
 
     assert run(jkb, "put", str(staged)) == 4  # the same verdict again: the open item is left as it stands
-    out = capsys.readouterr().out.splitlines()
+    text = capsys.readouterr().out
+    out = text.splitlines()
     assert out[0] == (item.describe() + "; it was recorded by an earlier refused put and is still open")
     assert item.id in out[0]  # the R-… the earlier refused put recorded
+    assert "The recorded item(s) are listed by kblam items." not in text  # this put recorded none; it named it
     assert [(i.id, i.kind, i.status) for i in load_items(jkb.cfg)] == [(item.id, "rejected", "open")]
     assert run(jkb, "items") == 0 and item.id in capsys.readouterr().out
     # D49: the step the printed line names works from where the agent stands
@@ -1137,6 +1150,7 @@ def test_a_refused_put_over_an_open_quantity_conflict_names_no_resolve(jkb, caps
     out = capsys.readouterr().out
     assert "quantity_conflict" in out
     assert "kblam resolve" not in out  # no resolution closes a quantity_conflict (§6.3)
+    assert "The recorded item(s) are listed by kblam items." not in out  # F7: it recorded no item
     assert "F-0001" in out and "F-0002" in out  # the verdict's line names both findings
     assert open_ids(jkb) == before  # the refused put leaves every open item as it stands
 
@@ -1259,6 +1273,102 @@ def test_a_reaffirmed_pair_closes_and_a_later_re_raise_shows_the_reaffirmed_reas
     assert run(jkb, "put", str(rewrite_claim(jkb, "F-0002", N2, later))) == 0
     assert (f"kblam put:   earlier: F-0002 and F-0001 were resolved as distinct on {today} (UTC): "
             f"\"{composed}\"") in capsys.readouterr().out
+
+
+# --- §6.4 (M6.12 F5): a reject on a pair already judged distinct no longer strands the edit ----------
+
+
+@needs_git
+def test_a_claim_edit_on_a_pair_resolved_distinct_puts_and_leaves_an_open_review_item(jkb, capsys):
+    """F5: the pair was resolved distinct at other state hashes, one claim changed, and Jev now says the
+    two cannot both be true. The put goes in and records an open review item (not a rejected one),
+    showing the earlier reason; validate fails on it until an adjudicator settles it."""
+    resolved_pair_in_git(jkb)
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    jkb.fake.relations[(E1, N2)] = ("cannot_both_be_true", 0.70, 0.60)
+    capsys.readouterr()
+
+    assert run(jkb, "put", str(rewrite_claim(jkb, "F-0002", N, N2))) == 0
+    out = capsys.readouterr().out.splitlines()
+    item, = [i for i in load_items(jkb.cfg) if i.open]
+    assert (item.kind, item.status, item.verdict) == ("review", "open", "cannot_both_be_true")
+    assert (item.new_id, item.existing_id) == ("F-0002", "F-0001")
+    assert (jkb.findings / "calibration" / "F-0002-drift.md").is_file()
+    at = next(i for i, line in enumerate(out) if line.startswith(f"kblam put: review {item.id} "))
+    assert out[at + 1:at + 4] == [
+        f"kblam put:   earlier: F-0002 and F-0001 were resolved as distinct on {today} (UTC): "
+        f"\"{RESOLVED_REASON}\"",
+        f"kblam put:   F-0002 claim then: \"{N}\"",
+        f"kblam put:   F-0002 claim now: \"{N2}\""]  # F-0001's claim and scope did not change
+    assert not any(line.startswith("kblam put: rejected ") for line in out)  # the demoted pair refused nothing
+
+    assert run(jkb, "validate") == 1
+    assert item.id in capsys.readouterr().out  # the open review item is what fails
+
+    assert run(jkb, "resolve", item.id, "--reaffirm") == 0
+    assert run(jkb, "validate") == 0
+    assert open_ids(jkb) == []
+
+    # the reaffirmed resolution covers this state too: the pair is suppressed, not raised again
+    assert run(jkb, "check", "F-0002") == 0
+    assert ("  resolved as distinct, not raised: cannot_both_be_true F-0002 vs F-0001"
+            ) in capsys.readouterr().out
+    assert open_ids(jkb) == []
+
+
+def test_a_reject_on_a_pair_never_resolved_still_refuses_the_put(jkb, capsys):
+    """F5: with no earlier distinct resolution the reject keeps today's behaviour: exit 4, a rejected
+    item, findings/ unchanged."""
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N)] = ("cannot_both_be_true", 0.70, 0.60)
+    assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", N))) == 4
+    item, = load_items(jkb.cfg)
+    assert (item.kind, item.status, item.verdict) == ("rejected", "open", "cannot_both_be_true")
+    assert f"rejected {item.id} cannot_both_be_true F-0002 vs F-0001" in capsys.readouterr().out
+    assert not (jkb.findings / "calibration" / "F-0002-drift.md").exists()
+
+
+def test_a_revision_verdict_is_not_demoted_by_an_earlier_distinct_resolution(jkb, capsys):
+    """F5 demotes only a pair verdict: a revision has one side, so the pair's earlier distinct resolution
+    does not reach it and the put is still refused."""
+    jkb.add("F-0001", "motor", E1)
+    jkb.fake.relations[(E1, N)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", N))) == 0
+    item_id, = open_ids(jkb)
+    assert run(jkb, "resolve", item_id, "--distinct", RESOLVED_REASON) == 0
+    jkb.fake.nouls[N2] = 0.9
+    capsys.readouterr()
+
+    assert run(jkb, "put", str(rewrite_claim(jkb, "F-0002", N, N2))) == 4
+    item, = [i for i in load_items(jkb.cfg) if i.open]
+    assert (item.kind, item.verdict, item.existing_id) == ("rejected", "revision", None)
+    assert open_ids(jkb) == [item.id]
+
+
+@needs_git
+def test_a_demoted_pair_is_recorded_on_the_next_put_that_goes_in(jkb, capsys):
+    """F5 while another reject remains: the put is still refused, and the demoted pair's review item is
+    recorded by the next successful put, not by the refusal."""
+    resolved_pair_in_git(jkb)
+    jkb.add("F-0004", "tray", E2)
+    jkb.fake.relations[(E1, N2)] = ("cannot_both_be_true", 0.70, 0.60)  # resolved distinct before: demoted
+    jkb.fake.relations[(E2, N2)] = ("same_fact", 0.93, 0.91)           # never resolved: rejects
+    capsys.readouterr()
+
+    staged = rewrite_claim(jkb, "F-0002", N, N2)
+    assert run(jkb, "put", str(staged)) == 4
+    out = capsys.readouterr().out
+    assert "review cannot_both_be_true F-0002 vs F-0001" in out  # printed, but nothing recorded yet
+    rejected, = [i for i in load_items(jkb.cfg) if i.open]
+    assert (rejected.kind, rejected.verdict) == ("rejected", "same_fact")
+    assert "The recorded item(s) are listed by kblam items." in out
+
+    assert run(jkb, "resolve", rejected.id, "--distinct", "the tray pin count is not the motor") == 0
+    capsys.readouterr()
+    assert run(jkb, "put", str(staged)) == 0
+    review, = [i for i in load_items(jkb.cfg) if i.open]
+    assert (review.kind, review.verdict, review.existing_id) == ("review", "cannot_both_be_true", "F-0001")
+    assert f"kblam put: review {review.id} cannot_both_be_true F-0002 vs F-0001" in capsys.readouterr().out
 
 
 @needs_git

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from collections import Counter
@@ -285,8 +286,10 @@ def _cmd_put(cfg, args) -> int:
             print(f"unchecked {line}")
         for line in warnings:
             print(line)
+        listed = (" The recorded item(s) are listed by kblam items." if result.rejected_items else "")
         print(f"kblam put: rejected {result.finding_id} by the Jev check ({len(result.check.rejected)} reject "
-              f"verdict(s)); {cfg.findings_dir}/ is unchanged. Fix every verdict above and put it again. {SKILL_POINTER}")
+              f"verdict(s)); {cfg.findings_dir}/ is unchanged. Fix every verdict above and put it again."
+              f"{listed} {SKILL_POINTER}")
         return EXIT_REJECTED
     for verdict in result.check.suppressed:
         print(f"kblam put: resolved as distinct, not raised: {verdict.describe()}")
@@ -467,7 +470,12 @@ def _cmd_review_index(cfg, args) -> int:
 
 
 def _cmd_review_list(cfg, args) -> int:
-    for item in review_stage.review_list(cfg, only_open=args.open):
+    listed = review_stage.review_list(cfg, only_open=args.open)
+    if not listed:
+        absent = "open review records" if args.open else "review records"
+        print(f"kblam review list: no {absent}. kblam items lists review and rejected items.")
+        return EXIT_OK
+    for item in listed:
         print(review_stage.format_listed(item))
     return EXIT_OK
 
@@ -1059,11 +1067,34 @@ def _cmd_jev_smoke(cfg, args) -> int:
     return EXIT_OK if relation_ok and revision_ok else EXIT_INVALID
 
 
+def _version_text() -> str:
+    """`kblam <version>` and, when the install records the commit it came from, its first 12 hex digits
+    (SPEC §7). `uv tool install` from a git URL writes `direct_url.json` with `vcs_info.commit_id`; an
+    editable or directory install writes `dir_info` instead, and a source tree with no installed metadata
+    says so. Never raises: `--version` must work wherever `build_parser()` does."""
+    from importlib.metadata import PackageNotFoundError, distribution
+
+    try:
+        dist = distribution("kblam")
+    except PackageNotFoundError:
+        return "kblam (version unknown)"
+    text = f"kblam {dist.version}"
+    try:
+        record = json.loads(dist.read_text("direct_url.json") or "null")
+    except (OSError, ValueError):
+        record = None
+    vcs = record.get("vcs_info") if isinstance(record, dict) else None
+    commit = vcs.get("commit_id") if isinstance(vcs, dict) else None
+    return f"{text} ({commit[:12]})" if isinstance(commit, str) and commit else text
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="kblam", description="Knowledge base of current facts.",
                                      epilog=EXIT_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, help="repository root containing kblam.toml "
                                                   "(default: search upward from the current directory)")
+    parser.add_argument("--version", action="version", version=_version_text(),
+                        help="the kblam version, and the commit the install was built from when it records one")
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     p = sub.add_parser("validate", help="run the deterministic rules; non-zero exit on any error")
@@ -1289,7 +1320,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = rv.add_parser("index", help="regenerate <review root>/INDEX.md from the records present")
     s.set_defaults(func=_cmd_review_index, command_name="review index")
     s = rv.add_parser("list", help="one line per record: ID, kind, status, subject digest, subject and "
-                                   "whether its binding is current")
+                                   "whether its binding is current (Jev items are listed by kblam items)")
     s.add_argument("--open", action="store_true", help="only the records whose status is open")
     s.set_defaults(func=_cmd_review_list, command_name="review list")
     return parser

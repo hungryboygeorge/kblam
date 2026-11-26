@@ -111,7 +111,7 @@ def test_a_same_fact_reject_refuses_the_put_that_states_the_installed_duplicate(
         f'resolves it only when the two findings state distinct facts (kblam resolve {rid} --distinct '
         f'"<reason>")\n'
         f"kblam put: rejected F-0012 by the Jev check (1 reject verdict(s)); findings/ is unchanged. Fix every "
-        f"verdict above and put it again. {POINTER}\n")
+        f"verdict above and put it again. The recorded item(s) are listed by kblam items. {POINTER}\n")
 
 
 # --- the sequence the skill gives: remove the duplicate first (D49) --------------------------------

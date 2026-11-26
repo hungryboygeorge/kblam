@@ -523,7 +523,9 @@ def _message(verdict: str, existing: str | None, *, p: float | None = None, winn
     if verdict == RESTATES:
         return f"this restates {existing} and adds detail; move the detail into {existing} (kblam edit {existing})"
     if verdict == REVISION:
-        return "this reads as a correction; rewrite the original finding instead"
+        return ("this reads as a correction; rewrite the original finding instead. A negation opener (\"X does "
+                "not carry Y\") or \"the KB states the opposite:\" can trigger this; state the current fact "
+                "directly, for example \"X carries Z\".")
     if verdict == LOW_CONFIDENCE:
         return (f"the decision model could not place this against {existing} "
                 f"(winner {winner}, confidence {confidence:.2f}); read both")
@@ -819,9 +821,10 @@ class Checker:
 
     def _decide(self, result: CheckResult, new: Side, new_finding: Finding,
                 pairs: list[tuple[Finding, list[QuantityConflict]]],
-                ask_revision: bool, resolved: dict) -> None:
+                ask_revision: bool, resolved: dict, ledger: list[resolutions.Resolution]) -> None:
         """Fill result.verdicts / suppressed / not_raised / unavailable / mismatch from the answers held.
-        `resolved` is the committed resolutions, by resolutions.key."""
+        `resolved` is the committed resolutions, by resolutions.key; `ledger` is the same file in file
+        order, for the earlier-distinct lookup (§6.4, M6.12)."""
         served: set[str] = set()
         asked: set[str] = set()    # the questions whose answers this check used
         jev_fired: list[Verdict] = []
@@ -865,6 +868,13 @@ class Checker:
                 result.not_raised.append(rule)
             elif self._resolved(verdict, resolved):
                 result.suppressed.append(verdict)
+            elif (verdict.mode == "reject" and verdict.verdict in (SAME_FACT, CONFLICT)
+                  and verdict.existing_id is not None
+                  and resolutions.earlier_distinct(ledger, verdict.new_id, verdict.existing_id) is not None):
+                # §6.4 (M6.12): a reject on a pair an adjudicator already judged distinct at other state
+                # hashes no longer strands the edit. The put goes in and leaves an open review item, which
+                # fails validate until it is settled; a pair never resolved keeps today's reject.
+                result.verdicts.append(replace(verdict, mode="review"))
             else:
                 result.verdicts.append(verdict)
 
@@ -872,7 +882,8 @@ class Checker:
         """Candidates, quantity comparison, Jev questions and the §6.4 decision for `finding` against
         the other findings in `view`. Reject verdicts are returned as such; callers that cannot
         refuse a write (check, audit) record them as review items."""
-        resolved = resolutions.by_key(resolutions.load(self.cfg))  # a damaged log stops the check before Jev
+        ledger = resolutions.load(self.cfg)  # a damaged log stops the check before Jev
+        resolved = resolutions.by_key(ledger)
         selection = self.select(view, finding)
         new = self._side(finding)
         result = CheckResult(finding.file_id, new.fingerprint, command,
@@ -896,7 +907,7 @@ class Checker:
             if conflicts:
                 result.candidates.append(other.file_id)
                 pairs.append((other, conflicts))
-        self._decide(result, new, finding, pairs, self.policy.asks_revision, resolved)
+        self._decide(result, new, finding, pairs, self.policy.asks_revision, resolved, ledger)
         self._log(result, selection)
         return result
 
@@ -904,7 +915,8 @@ class Checker:
         """`kblam audit`: ask every candidate pair and revision question that has no cache entry for the
         current state hashes, model and question's prompt id (§6.5), and decide on those. A pair counts
         as asked when either direction is cached; a new pair is asked with the higher ID as `new`."""
-        resolved = resolutions.by_key(resolutions.load(self.cfg))  # a damaged log stops the audit before Jev
+        ledger = resolutions.load(self.cfg)  # a damaged log stops the audit before Jev
+        resolved = resolutions.by_key(ledger)
         findings = [f for f in view.findings if f.ok and f.file_id]
         expected = self.settings.expected_served_model
 
@@ -943,7 +955,7 @@ class Checker:
                                  similarity=self.similarity_label(),
                                  candidates=[e.file_id for e in by_new.get(finding_id, [])])
             self._decide(result, new, finding, [(e, []) for e in by_new.get(finding_id, [])],
-                         finding_id in revision_ids, resolved)
+                         finding_id in revision_ids, resolved, ledger)
             self._log(result, None)
             results.append(result)
         return results

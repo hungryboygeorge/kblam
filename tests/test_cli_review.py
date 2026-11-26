@@ -487,9 +487,26 @@ def test_review_list_prints_one_line_per_record_and_honours_open(kb, source_repo
         f"claim-task-0001 task open {digest_of(kb, 'claim-task-0001')[:12]} replication of F-0001 current\n"
 
 
-def test_review_list_prints_nothing_without_records(kb, capsys):
+def test_review_list_without_records_says_where_items_are_listed(kb, capsys):
     assert run(kb, "review", "list") == 0
-    assert capsys.readouterr().out == ""
+    assert capsys.readouterr().out == ("kblam review list: no review records. kblam items lists review and "
+                                       "rejected items.\n")
+    assert run(kb, "review", "list", "--open") == 0  # no open records, and none at all
+    assert capsys.readouterr().out == ("kblam review list: no open review records. kblam items lists review "
+                                       "and rejected items.\n")
+
+
+def test_review_list_open_with_only_closed_records_says_no_open_records(kb, capsys):
+    add_finding(kb, "3", LINE3)
+    install_record(kb, "claim-task", ct(kb, status="confirmed"))  # closed: listed, but not open
+    accept_tree(kb, capsys)
+    assert run(kb, "review", "list") == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"claim-task-0001 task confirmed {digest_of(kb, 'claim-task-0001')[:12]} replication of F-0001 current",
+    ]
+    assert run(kb, "review", "list", "--open") == 0
+    assert capsys.readouterr().out == ("kblam review list: no open review records. kblam items lists review "
+                                       "and rejected items.\n")
 
 
 # --- decisions: decide and rebind -----------------------------------------------------------------

@@ -404,7 +404,9 @@ def test_a_revision_items_messages_speak_of_a_direct_statement(jkb, capsys):
     out = capsys.readouterr().out
     item, = load_items(jkb.cfg)
     assert (f"rejected {item.id} revision F-0001 (noul 0.90): this reads as a correction; rewrite the original "
-            f"finding instead. The put was refused: send {item.id} to the librarian, which resolves it only when "
+            f"finding instead. A negation opener (\"X does not carry Y\") or \"the KB states the opposite:\" "
+            f"can trigger this; state the current fact directly, for example \"X carries Z\". The put was "
+            f"refused: send {item.id} to the librarian, which resolves it only when "
             f"F-0001 states a fact directly rather than correcting an earlier claim "
             f"(kblam resolve {item.id} --distinct \"<reason>\")") in out
     assert "two findings" not in out

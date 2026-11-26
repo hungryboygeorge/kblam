@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import re
+from importlib.metadata import PackageNotFoundError
+
+import pytest
 
 from kblam.cli import main
 
@@ -61,3 +64,54 @@ def test_cli_prompt_id_prints_the_configs_prompt_id(kb, capsys):
     assert main(["--root", str(kb.root), "prompt-id"]) == 0
     out = capsys.readouterr().out
     assert re.match(r"kblam prompt-id: [0-9a-f]{12}\n", out) and DEFAULT_PROMPT_ID not in out
+
+
+# --- `kblam --version` (M6.12 F21) ---------------------------------------------------------------
+
+
+class VersionedDist:
+    """The parts of importlib.metadata.Distribution that `kblam --version` reads."""
+
+    def __init__(self, version: str = "0.1.0", direct_url: str | None = None):
+        self.version = version
+        self.direct_url = direct_url
+
+    def read_text(self, name: str) -> str | None:
+        assert name == "direct_url.json"
+        return self.direct_url
+
+
+def version_output(monkeypatch, dist, capsys) -> str:
+    monkeypatch.setattr("importlib.metadata.distribution", lambda name: dist)
+    with pytest.raises(SystemExit) as stopping:
+        main(["--version"])
+    assert stopping.value.code == 0
+    return capsys.readouterr().out
+
+
+def test_version_prints_the_version_and_the_commit_the_install_records(monkeypatch, capsys):
+    dist = VersionedDist(direct_url='{"url": "https://example.invalid/kblam", "vcs_info": {"vcs": "git", '
+                                    '"commit_id": "abd7a558a8f90bc6d8bee6fb9bc51ceb061e9306"}}')
+    assert version_output(monkeypatch, dist, capsys) == "kblam 0.1.0 (abd7a558a8f9)\n"
+
+
+def test_version_prints_the_version_only_without_a_recorded_commit(monkeypatch, capsys):
+    editable = '{"url": "file:///home/agent/kblam", "dir_info": {"editable": true}}'
+    assert version_output(monkeypatch, VersionedDist(direct_url=editable), capsys) == "kblam 0.1.0\n"
+    assert version_output(monkeypatch, VersionedDist(), capsys) == "kblam 0.1.0\n"
+    assert version_output(monkeypatch, VersionedDist(direct_url="{not json"), capsys) == "kblam 0.1.0\n"
+
+
+def test_version_works_outside_a_knowledge_base_and_without_package_metadata(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)  # no kblam.toml anywhere
+    dist = VersionedDist(direct_url='{"vcs_info": {"commit_id": "abd7a558a8f9"}}')
+    assert version_output(monkeypatch, dist, capsys) == "kblam 0.1.0 (abd7a558a8f9)\n"
+
+    def missing(name):
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr("importlib.metadata.distribution", missing)
+    with pytest.raises(SystemExit) as stopping:
+        main(["--version"])
+    assert stopping.value.code == 0
+    assert capsys.readouterr().out == "kblam (version unknown)\n"

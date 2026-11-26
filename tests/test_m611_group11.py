@@ -392,7 +392,8 @@ def test_finding_jev_rejection_keeps_exit_four_and_roots_unchanged(u23k_jev_kb, 
                   'refused: send R-443913e9 to the librarian, which resolves it only when the two '
                   'findings state distinct facts (kblam resolve R-443913e9 --distinct "<reason>")\n'
                   'kblam put: rejected F-0002 by the Jev check (1 reject verdict(s)); findings/ is '
-                  f'unchanged. Fix every verdict above and put it again. {U23K_POINTER}\n'))
+                  'unchanged. Fix every verdict above and put it again. The recorded item(s) are listed '
+                  f'by kblam items. {U23K_POINTER}\n'))
     u23k_run(kb, source_repo, ("validate",), out="kblam validate: OK (1 findings)\n")
 
 
