@@ -9,8 +9,9 @@ the plugin, the .opencode skill copy and a compact reading block in AGENTS.md (e
 indexes are written by init itself, not through writes.apply, so the only tree.hash line and warning is
 its own. Last it writes `.kblam/tree.hash` in format 2 (§5.2.6 "Upgrade"): created, migrated from
 format 1, updated with a changed review root, or kept, with the message saying what to run instead. It
-never commits and never writes outside the repository root. A file kblam owns that differs from the
-installed version is reported and left alone unless --update is given; kblam.toml is never overwritten.
+never commits and never writes outside the repository root, except through a symlinked
+`AGENTS.md`/`CLAUDE.md`, whose target it edits. A file kblam owns that differs from the installed
+version is reported and left alone unless --update is given; kblam.toml is never overwritten.
 Finally it runs each hook entry's command once through a shell.
 
 The source files ship in kblam/assets/. Everything is written with LF line endings.

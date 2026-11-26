@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -150,6 +152,13 @@ def test_permission_shell_honours_the_dialect_setting(kb, monkeypatch, capsys):
     assert code == 0 and "writes under findings/" in denied(answer)
 
 
+@pytest.mark.parametrize("command", ["tee -a findings/INDEX.md", "sed -i 's/x/y/' findings/INDEX.md"])
+def test_permission_shell_auto_denies_a_bash_only_write(kb, monkeypatch, capsys, command):
+    """Auto parses Bash too: tee and sed are invisible to the PowerShell guard."""
+    code, answer, _ = call(permission(kb, "shell", [command]), monkeypatch, capsys)
+    assert code == 0 and "writes under findings/" in denied(answer)
+
+
 @pytest.mark.parametrize("command", ["rg motor findings/", "cat kblam.toml", "Get-Content findings/INDEX.md"])
 def test_permission_shell_allows_read_only_commands(kb, monkeypatch, capsys, command):
     assert call(permission(kb, "shell", [command]), monkeypatch, capsys) == (0, {"effect": "allow"}, "")
@@ -171,6 +180,19 @@ def test_permission_deny_keeps_the_adjudicator_gate(kb, monkeypatch, capsys):
                            monkeypatch, capsys)
     assert code == 0 and "the adjudicator's command" in denied(answer)
     assert 'agent type "reviewer"' in denied(answer)
+
+
+def test_agent_type_is_recomputed_when_the_request_omits_it(kb, monkeypatch, capsys):
+    """A request without agent_type gets the child mapping: the agent, or "subagent" when absent."""
+    kb.write("kblam.toml", KBLAM_TOML + 'adjudicators = ["reviewer"]\n' + NO_EMBEDDINGS + PROMPT_TOML)
+    command = "kblam resolve item-0001 --distinct 'the source says 95'"
+    listed = permission(kb, "shell", [command], parentID="ses_0", agent="reviewer")
+    listed.pop("agent_type")
+    assert call(listed, monkeypatch, capsys)[:2] == (0, {"effect": "allow"})
+    unnamed = permission(kb, "shell", [command], parentID="ses_0", agent=None)
+    unnamed.pop("agent_type")
+    code, answer, _ = call(unnamed, monkeypatch, capsys)
+    assert code == 0 and 'agent type "subagent"' in denied(answer)
 
 
 # --- tool: shell --------------------------------------------------------------------------------
@@ -326,6 +348,19 @@ def test_root_option_is_honoured(tmp_path, monkeypatch, capsys):
                "sessionID": "ses_1", "agent": "build", "parentID": None, "cwd": str(tmp_path), "agent_type": ""}
     code, answer, _ = call(payload, monkeypatch, capsys, argv_root=kb_root)
     assert code == 0 and answer["effect"] == "deny"
+
+
+def test_opencode_hook_is_dispatched_without_the_cli(kb):
+    """The fast path: `kblam opencode-hook` does not import the CLI or the Jev client."""
+    probe = ("import json, sys; from kblam.entry import main; code = main(['opencode-hook']); "
+             "print(json.dumps([code, 'kblam.cli' in sys.modules, 'kblam.jev' in sys.modules]))")
+    payload = json.dumps({"event": "permission", "action": "edit",
+                          "resources": [str(kb.root / "src" / "a.py")], "sessionID": "ses_1",
+                          "agent": "build", "parentID": None, "cwd": str(kb.root), "agent_type": ""})
+    done = subprocess.run([sys.executable, "-c", probe], input=payload, capture_output=True, text=True,
+                          check=True, env={k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"})
+    # the hook itself writes one JSON line first; the probe's answer is the last line
+    assert json.loads(done.stdout.strip().splitlines()[-1]) == [0, False, False]
 
 
 def test_every_answer_is_one_json_object_and_exits_zero(kb, monkeypatch, capsys):

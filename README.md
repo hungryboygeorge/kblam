@@ -322,7 +322,13 @@ OpenCode needs nothing more. `kblam init` detects a project with a `.opencode/` 
 the writing skill at `.opencode/skills/kblam-write/SKILL.md`, and a short reading block in
 `AGENTS.md` (or in `CLAUDE.md` when there is no `AGENTS.md`). `--opencode` writes them in a
 repository without those markers, and `--no-opencode` leaves them out; `kblam init --update`
-refreshes them. The plugin only talks to `kblam opencode-hook`, so `opencode.json` needs no change.
+refreshes them. The plugin is installed only under the kblam project's `.opencode/plugins/`, never
+in a global OpenCode folder, and it does nothing in a folder that has no `kblam.toml` in it or
+above it, so a copy in a global plugin folder is inert elsewhere. It only talks to
+`kblam opencode-hook`, so `opencode.json` needs no change; it runs `kblam.exe` on Windows and
+`kblam` elsewhere from `PATH`, and `KBLAM_BIN` names another executable. An OpenCode server that is
+already running may need `opencode service restart`, or `opencode reload`, before it discovers the
+new files.
 
 Then `[kb] scopes` in `kblam.toml` needs to name the products, versions or components the project's
 findings apply to. Once the hooks are active they deny agents any edit to `kblam.toml`, since it

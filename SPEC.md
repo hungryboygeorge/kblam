@@ -2827,12 +2827,20 @@ text or the key.
 OpenCode gets the same enforcement through a project plugin, `.opencode/plugins/kblam.ts`, which
 `kblam init` writes when the repository looks like an OpenCode project, or `--opencode` is given
 (§7.1). The plugin holds no policy: it sends one JSON request per event to `kblam opencode-hook`
-and applies the one JSON answer. That command is the plugin's only caller and always exits 0;
-`kblam.hook.decide_pre_tool` and `decide_stop` decide for both harnesses, so Claude Code's
-`kblam hook` emits exactly the JSON it did before and the two cannot drift apart. Any failure —
+and applies the one JSON answer. It runs that command as `kblam.exe` on Windows and `kblam`
+elsewhere from `PATH`; set `KBLAM_BIN` to name another executable. That command is the plugin's
+only caller and always exits 0; `kblam.hook.decide_pre_tool` and `decide_stop` decide for both
+harnesses, so Claude Code's `kblam hook` emits exactly the JSON it did before and the two cannot
+drift apart. Any failure —
 `kblam` missing, a timeout, an answer that is not JSON — allows the action (at idle, blocks
 nothing) and prints a warning (fail open): a hook must never stop an agent's unrelated work (§8).
 The git pre-commit hook (item 4) and the next idle are the backstops.
+
+**Project gate.** `kblam init` writes the plugin only into the knowledge base's own
+`.opencode/plugins/`, never into a global OpenCode directory. Before it spawns kblam, the plugin checks
+the session's directory and each parent for a `kblam.toml` file, the same upward search kblam
+makes; when there is none it returns, with no deny, no block and no warning, so a copy in
+OpenCode's global plugin directory is inert in every other project.
 
 **Deny.** OpenCode's `permission.evaluate` hook is the PreToolUse equivalent. It maps `edit` (which
 covers edit, write and patch) to each target path and `shell` to each command, and the guards that
@@ -2853,7 +2861,9 @@ or git tracks files under `.kblam/`, kblam blocks and the plugin injects a synth
 the reason, so the session keeps working. The `.kblam/stop-block` digest (item 3) is the loop
 guard, so a session that cannot fix the tree is released as a stopped Claude Code session is. It
 skips a session with background work (`background.length` above zero) and the internal or
-read-only agents `title`, `summary`, `compaction` and `explore`.
+read-only agents `title`, `summary`, `compaction` and `explore`. If a server does not expose
+`experimental.idle`, the plugin logs that and only the permission hook and the pre-commit hook
+apply.
 
 **Subagents.** A child session's idle is checked in the child, and a block there keeps the child
 working; the child hands back by ending its turn, and the orchestrator relays the result. The
