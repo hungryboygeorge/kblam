@@ -316,6 +316,10 @@ recorded as a rejected item (`R-…`) in `.kblam/review.jsonl` and printed with 
 item is not in `{{kb_root}}/`, so it does not fail `kblam validate`: send the ID to the coordinator
 (or the librarian if one is deployed) and carry on. When Jev did misread it, they close it with
 `kblam resolve R-… --distinct "<reason>"`, and putting the unchanged staged file then goes through.
+If you withdraw the finding instead (its staged copy is gone and it was never installed), the
+coordinator closes the item with `kblam resolve R-… --withdrawn "<reason>"`, adding
+`--merged-into F-…` when another finding now states what it stated; nothing is added to
+`kblam.resolutions.jsonl`, and the pair may be raised again later.
 
 ## After a rewrite: suspect dependents
 
@@ -393,6 +397,10 @@ it was raised by an earlier check, audit or refused put; that is still the item 
   condition, model or quantity), or why it is not a correction, for a later reader. A
   `quantity_conflict` is never resolved: rename the quantity if the two measure different things,
   otherwise fix a value.
+- `kblam resolve R-XXXXXXXX --withdrawn "<reason>"` closes a rejected item whose finding was never
+  installed and whose staged copy is gone: the finding was withdrawn, not judged distinct, so it
+  writes no resolution line and the pair may be raised again. `--merged-into F-…` names the
+  finding that now states what it stated. It closes only that item.
 - An item raised again on a pair resolved distinct before shows the earlier reason ("earlier: …
   were resolved as distinct on …") and, for each finding that changed, its claim then and now.
   `kblam items`, `put`, `check`, `audit` and `validate --record` print it; plain `validate` and the
@@ -405,7 +413,9 @@ it was raised by an earlier check, audit or refused put; that is still the item 
   pair with an earlier distinct resolution; a `revision` item (one side), a rejected item (its
   finding is not installed) and a pair never resolved distinct are refused, each with the step that
   works. A rejected item an older kblam recorded without state hashes says either to put the staged
-  file again or, when no staged copy is left, to leave it as it is and tell the user.
+  file again or, when no staged copy is left and the finding was withdrawn, to run
+  `kblam resolve R-… --withdrawn "<reason>"`; when the finding is installed at another fingerprint
+  it still says to leave it as it is and tell the user.
 - `kblam items --reworded` lists each rejected item whose finding later went in changed while the
   other finding stayed as it was: the correction the reject asked for, or rewording to get past it.
   Read which.

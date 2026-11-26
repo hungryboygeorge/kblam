@@ -1425,8 +1425,21 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   each item's ID with the reject message. `quantity_conflict` is code, not Jev, and records
   nothing.
   - A rejected item does not fail `validate`: its finding is not in the tree. It closes when a put
-    of that finding ID succeeds, or when the staged finding's fingerprint no longer matches (the
-    next put of a changed staged file re-checks the pair).
+    of that finding ID succeeds, when the staged finding's fingerprint no longer matches (the next
+    put of a changed staged file re-checks the pair), or, when the finding was never installed and
+    its staged copy is gone, with `kblam resolve <item> --withdrawn "<reason>" [--merged-into
+    F-NNNN]`. That third path is the honest close for such an item: no put can close it, and
+    `--distinct` would record a distinct resolution for a finding that will never be installed,
+    while an item recorded before M6.10, with no state hash and no staged copy, had no close at
+    all. The reason is recorded in `.kblam/review.jsonl` as the item's close reason,
+    `withdrawn: <reason>`, with ` (merged into F-NNNN)` appended when `--merged-into` names the
+    finding that now states what the withdrawn one stated; `--merged-into` takes a finding ID, not
+    the item's own. Nothing is added to `kblam.resolutions.jsonl`, because a withdrawal is not a
+    judgment that the two findings state distinct facts, so the pair may be raised again later.
+    `--withdrawn` closes only that item. It is refused while the staged copy is still there, naming
+    `kblam put` of that file (a put that goes in closes the item, and a refused put prints the item
+    to resolve), and while the finding is installed, naming `--distinct` when the installed copy is
+    at the item's fingerprint and otherwise saying to leave it as it is and tell the user.
   - The author never resolves its own rejected item: it sends the ID to the adjudicator (§8.1) and
     carries on. The adjudicator resolves it (below) only when Jev misread it; a put of the
     unchanged staged finding then reports that verdict as "resolved as distinct, not raised" and
@@ -1501,7 +1514,10 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   reaffirmation, its first reason and date are carried over, so the reason never nests. The line
   format is fixed, so the earlier item's ID is not recorded. `--reaffirm` is refused for a
   `revision` item, which has one side, for a rejected item, whose refused version is not
-  installed, and for a pair never resolved `distinct`. `resolve` refuses an unchecked item.
+  installed, and for a pair never resolved `distinct`. `--withdrawn` is the close for a rejected
+  item whose finding was never installed and whose staged copy is gone (Rejected items, above): it
+  is not a resolution kind and writes no line here, so it settles no pair and appears in no clone.
+  `resolve` refuses an unchecked item.
   - `resolve` appends each resolution to `kblam.resolutions.jsonl` at the repository root, a
     committed, append-only file (one JSON object per line: the sides as (ID, state hash) pairs, the
     kind `distinct` or `not_revision`, the reason and the date). Git merges it with the
@@ -1642,9 +1658,10 @@ prints the kblam version and, for an install that records the commit it was buil
 | `kblam deps <id>` | list the finding's dependents and dependencies, with suspect ones marked |
 | `kblam resolve <item-id> --distinct "<reason>"` | close a review or rejected item that Jev misread, including the review item a demoted reject leaves (§6.4), and record the resolution |
 | `kblam resolve <item-id> --reaffirm` | close a review item on a pair resolved distinct before, when the earlier reason still holds, recording that resolution again at the findings' current state hashes with its first reason and date (§6.4); the way to settle a demoted reject whose earlier reason still holds |
+| `kblam resolve <item-id> --withdrawn "<reason>" [--merged-into F-NNNN]` | close a rejected item whose finding was never installed and whose staged copy is gone (§6.4), recording the reason as that item's close reason in `.kblam/review.jsonl` and nothing in `kblam.resolutions.jsonl`, so the pair may be raised again; `--merged-into` names the finding that now states what the withdrawn one stated |
 | `kblam rm <id> --merged-into <target>` | remove a finding after a merge moved everything it stated into `<target>` (§8.1). Refused while another finding depends on it (edit each dependent to depend on `<target>` first), while `<target>` is not in the KB, or while one of its quantities is missing from `<target>` with the same value and unit. Under the lock it removes the file and a topic folder left empty, regenerates `INDEX.md`, applies the tree.hash rule and closes the finding's open items; the reason for the removal goes in the commit message. Refused also while a review record that is not retired links the finding; a retired record no longer links, so the refusal hands the dead end to the adjudicator, who retires each record that links it and then merges it into `<target>` (below). Records never follow a removed finding ("`rm` and `renumber` vs review records" below). An adjudicator's command (§8 item 2). |
 | `kblam renumber <path>` | give a new ID to one of two findings that share an ID, which K1 reports after the work of two clones is merged: rewrite that file's `id` and filename, re-key each `depends_on` entry whose recorded fingerprint (in either format, §5.1) shows it means that finding, append a copy under the new ID of each resolution whose state hash shows it means that finding (§6.4), so the verdicts it settled are not raised again, and list the other mentions of the old ID, each with the step that changes one through kblam where it meant the renumbered finding (below). A re-keyed finding's bytes change, so each claim task or checked use bound to it is made stale, and renumber lists each with the rebind command, as `put` does (§5.2.4). Refused when a review record that is not retired links the selected finding; a retired record no longer links, so the dead end goes to the adjudicator, who retires each record that links the selected file and then renumbers it ("`rm` and `renumber` vs review records" below). Records are never edited to follow it. |
-| `kblam items [--reworded] [--stats]` | list the open review, rejected and unchecked items, with the earlier resolution and both claims under an item on a pair resolved distinct before (§6.4). This lists the Jev items; `kblam review list` lists the review records instead, and says so when it has none. `--reworded` lists each rejected item whose finding later went in at a different fingerprint while the other side of the pair stayed as it was: a correction or rewording to pass, for the adjudicator to tell apart (§6.4); `put` records the fingerprint that went in when it closes a rejected item. `--stats` counts, per verdict, the items closed as distinct and those closed otherwise (§10.7) |
+| `kblam items [--reworded] [--stats]` | list the open review, rejected and unchecked items, with the earlier resolution and both claims under an item on a pair resolved distinct before (§6.4). This lists the Jev items; `kblam review list` lists the review records instead, and says so when it has none. `--reworded` lists each rejected item whose finding later went in at a different fingerprint while the other side of the pair stayed as it was: a correction or rewording to pass, for the adjudicator to tell apart (§6.4); `put` records the fingerprint that went in when it closes a rejected item. A rejected item whose finding was never installed and whose staged copy is gone names the `--withdrawn` step, not a `--distinct` step that would fail. `--stats` counts, per verdict, the items closed as distinct and those closed otherwise (§10.7) |
 | `kblam recheck [F-…]` | run the `check:` commands (§4) of the named findings, in the order given, or of every finding, in ID order. At an interactive terminal it first shows a person each command that is new, changed, or whose named files changed since its approval, and asks; without one it runs only the approved commands and reports each other one as not approved, printing with it the block from which an agent approves it (the default) or, when `kblam.toml` sets `recheck_person_approval = true`, a line saying that only a person at a terminal approves it ("`kblam recheck`" below) |
 | `kblam recheck F-… --approve <digest>` | approve and run the one check whose block printed that digest: it covers the finding ID, the `check:` string exactly as written and the sha256 of every file the command names, so a changed command or file refuses it and prints the block and digest to approve instead; refused when `kblam.toml` sets `recheck_person_approval = true` |
 | `kblam recheck --list` | print each `check:` command with its approval state on this machine; run nothing |
@@ -1983,12 +2000,12 @@ and are never migrated by `upgrade`; its format-1 tree.hash bridge is §8's only
   check would now give it, and where two open items move to one ID the later stays open and the
   earlier closes as superseded (§6.4); the other open review and unchecked items close as their
   findings changed, as they would have before, and a rejected one stays open until a put of its
-  finding closes it (§6.4). Checked marks on current versions move to v2, and the rest are
-  dropped. Each resolution in `pairs.sqlite` whose sides are current is appended to
-  `kblam.resolutions.jsonl` with its sides' state hashes (unless the file has it already), and the
-  lapsed ones are dropped. Cached answers under the current wording whose sides are current
-  findings move to their question's own prompt id and the sides' state hashes (§6.5), and the rest
-  are dropped.
+  finding closes it or the finding is withdrawn (§6.4). Checked marks on current versions move to
+  v2, and the rest are dropped. Each resolution in `pairs.sqlite` whose sides are current is
+  appended to `kblam.resolutions.jsonl` with its sides' state hashes (unless the file has it
+  already), and the lapsed ones are dropped. Cached answers under the current wording whose sides
+  are current findings move to their question's own prompt id and the sides' state hashes (§6.5),
+  and the rest are dropped.
 - *The prompt ids.* While `[jev.thresholds]` records the combined `prompt_id` of the current
   wording, `upgrade` prints the per-question ids for a person to record in its place (§6.2) and then
   approve (`approve-config`); it never edits `kblam.toml`. When the recorded `prompt_id` is another
@@ -2610,7 +2627,10 @@ librarian's agent type is listed there.
 - **It owns review items, rejected items and suspect dependencies.** An author whose put raised a
   review item, was refused with a rejected item (§6.4), or made dependents suspect sends the
   librarian the item or finding IDs and carries on working. A rejected item is closed only when
-  Jev misread it; otherwise the author edits as the reject says.
+  Jev misread it, or when the author withdrew the finding instead (it was never installed and its
+  staged copy is gone): the librarian then closes the item with
+  `kblam resolve <item> --withdrawn "<reason>"`, adding `--merged-into F-NNNN` when another finding
+  now states what it stated. Otherwise the author edits as the reject says.
 - **For each review item** it reads both findings and their cited evidence, then takes one of
   three actions:
   - **Merge.** A real `same_fact` or `restates_and_extends` restatement is merged in one staged
@@ -2626,7 +2646,9 @@ librarian's agent type is listed there.
   - **Close.** It runs `kblam resolve --distinct` (or `--reaffirm`, for a pair resolved before
     whose earlier reason still holds) only when Jev misread the item: a pair of distinct facts, or
     a direct statement read as a correction. With `--distinct` it writes the reason for a later
-    reader.
+    reader. For a rejected item whose finding was never installed and whose staged copy is gone, it
+    runs `kblam resolve --withdrawn` instead, with the reason the finding was withdrawn and
+    `--merged-into F-NNNN` when another finding now states it; that writes no resolution (§6.4).
   - **Correct.** A finding that its own cited evidence contradicts is corrected with
     `kblam edit`.
 - **For each suspect dependency** it re-reads the target, then either `kblam ack`s the dependent or
@@ -2770,7 +2792,9 @@ a skill would miss the moments it is for; writing guidance loaded into every rea
       tell the user, the author stops and tells them;
     - `resolve --distinct` is only for an item Jev misread: two findings that state distinct facts,
       or, for `revision`, a direct statement read as a correction. The reason names what differs,
-      for a later reader. A `quantity_conflict` is never resolved;
+      for a later reader. A `quantity_conflict` is never resolved; a rejected item whose finding was
+      withdrawn, was never installed and is no longer staged closes with `resolve --withdrawn`
+      (§6.4);
     - `kblam items` lists the review and rejected items, and `kblam items --reworded` tells a
       correction from rewording to pass; `kblam review list` lists the review records, not these
       items, and its empty line and a put's refusal point to `kblam items`;
@@ -3184,7 +3208,7 @@ After calibration the verdicts are watched in use. This is not a pre-registered 
 get checked, and so which items exist, depends on the pipeline (desk-jev-wording A3). For each
 verdict, the items it raised that have closed are counted: an item closed as distinct
 (`resolve --distinct` or `--reaffirm`) is a false alarm, and one closed by an edit, a merge, a
-removal or §6.4's not-raised rule is not.
+removal, a withdrawal or §6.4's not-raised rule is not.
 Some of the latter were false alarms that an unrelated edit closed, so the measured share of false
 alarms is a lower bound. A verdict the not-raised rule holds back raises no item, so it is in
 neither count, and `restates_and_extends` is measured without the pairs linked by `depends_on` and

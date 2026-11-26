@@ -135,6 +135,7 @@ and the finding is replaced in place. SPEC.md §4 and the installed skill descri
 | `kblam audit` | Ask every candidate pair and question that has no cached answer. |
 | `kblam resolve <R-id> --distinct "<reason>"` | Close a review or rejected item that Jev misread, and record why in the committed `kblam.resolutions.jsonl`. |
 | `kblam resolve <R-id> --reaffirm` | Record a re-raised pair's earlier distinct reason again at the findings' current versions. |
+| `kblam resolve <R-id> --withdrawn "<reason>" [--merged-into <id>]` | Close a rejected item whose finding was never installed and is no longer staged; the reason stays in `.kblam/review.jsonl`, not the committed resolutions file. |
 | `kblam items [--reworded] [--stats]` | List the open items, showing a re-raised pair's earlier distinct reason; `--reworded` lists rejected items whose finding later went in changed, and `--stats` counts how each verdict's items closed. |
 | `kblam rm <id> --merged-into <target>` | Remove a finding after a merge moved everything it stated into another. Refused while a review record that is not retired links the finding. |
 | `kblam renumber <path>` | Give a new ID to one of two findings that share one after two clones' work is merged. Refused while a review record that is not retired links that finding. |
@@ -178,7 +179,10 @@ earlier reason still holds; the earlier reason helps decide whether it still hol
 gives both commands. A pair never resolved distinct is still refused. `kblam items` lists the
 review, rejected and unchecked items that Jev's check raises, while `kblam review list` lists only
 the review records under `research-review/`; both `kblam review list`'s empty output and a refused
-put's last line point to `kblam items`.
+put's last line point to `kblam items`. A rejected item whose finding never went in and whose
+staged copy is gone otherwise has no close; `kblam resolve ... --withdrawn` closes it, keeping the
+reason in the local item log, and `--merged-into` names the finding that now states what the
+withdrawn one stated.
 
 An open review item, or an unchecked item left when Jev could not be reached, makes
 `kblam validate` fail until the item is closed, and the pre-commit hook refuses a commit whose
