@@ -84,6 +84,9 @@ write held `.kblam/lock` too long (retry), and 4 for a Jev or quantity reject. E
 usable `kblam.toml` or bad arguments. `kblam recheck` exits 1 when a check failed, could not run
 or is not approved (see "Checks").
 
+When you report a refusal that looks like a kblam bug, include the version line that `kblam`
+prints with `--version`.
+
 | Rule | Trigger | Fix |
 |---|---|---|
 | K1 | frontmatter schema, ID, topic, label or scope; an old-format `depends_on` stamp (8 digits) | the field it names; for an old stamp see "Old formats" |

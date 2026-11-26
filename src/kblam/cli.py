@@ -1219,10 +1219,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--commit", action="store_true",
                    help="also refuse a commit that changes kblam.toml without a person's approval "
                         "(kblam approve-config); the rules judge the git index, so unstaged or "
-                        "untracked worktree changes do not block and are named in one note; also "
-                        "names Jev checks since the last commit that ran on the BM25 fallback; with "
-                        "--record, tree.hash still comes from the working tree; what the git "
-                        "pre-commit hook runs")
+                        "untracked worktree changes under the knowledge-base and review roots do not "
+                        "block and are named in one note; also names Jev checks since the last commit "
+                        "that ran on the BM25 fallback; with --record, tree.hash still comes from the "
+                        "working tree; what the git pre-commit hook runs")
     p.add_argument("--forget-missing", action="store_true",
                    help="with --record, also drop from .kblam/review-ids the record IDs whose records are "
                         "gone from the review root, printing each; reserved for the coordinator or the user")

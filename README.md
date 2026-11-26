@@ -132,7 +132,7 @@ carry Y". Its message names the usual triggers, a negation opener or "the KB sta
 | `kblam put <file>` | Validate, run the Jev check, and move a staged finding into `findings/`; for a staged review record, validate it and move it into `research-review/`. A refusal that recorded items adds a sentence pointing to `kblam items`; a `same_fact` or `cannot_both_be_true` reject on a pair that was resolved distinct before installs the finding with an open review item instead. |
 | `kblam validate` | Run every rule and list open review items; exit 1 on any failure. K14 warnings on findings nobody staged, changed or created since the last commit are counted in one line; `--all-warnings` lists them in full. |
 | `kblam validate --record` | Accept a change made outside kblam (a `git pull`, say) once the tree is clean. |
-| `kblam validate --commit` | Also check the commit being made: the rules judge what is staged, not the working tree, so another agent's unstaged changes to findings or review records are named in a note and do not block it. It may not change committed evidence, and may not change `kblam.toml` without approval. One line names any Jev checks since the last commit that ran on the BM25 fallback instead of embeddings; it is informational and refuses nothing. The pre-commit hook runs this. |
+| `kblam validate --commit` | Also check the commit being made: the rules judge what is staged, not the working tree, so another agent's unstaged changes to findings or review records are named in a note and do not block it. It may not change committed evidence, and may not change `kblam.toml` without approval. One line names any Jev checks since the last commit that ran on the BM25 fallback instead of embeddings; it is informational and refuses nothing. With `--record`, `tree.hash` still comes from the working tree. The pre-commit hook runs this. |
 | `kblam approve-config` | Show how `kblam.toml` changed and, at a terminal, approve it for commits on this machine. |
 | `kblam check [<id> ...]` | Jev-check findings already in the tree: those named, or every one not checked since its claim, label, scope, quantities or evidence last changed. |
 | `kblam check --pending` | Retry the findings Jev could not answer for. |
@@ -155,7 +155,7 @@ carry Y". Its message names the usual triggers, a negation opener or "the KB sta
 | `kblam cost` | Summarise Jev requests, tokens and spend by day and by kind. |
 | `kblam prompt-id` | Print the ids of this project's Jev question wording, the whole and each question's own. |
 | `kblam jev-smoke` | Ask Jev one synthetic pair and one question, as a live check of the key and endpoint. |
-| `kblam --version` | Print the installed version, and the commit it was built from when its metadata records one (`kblam 0.1.0 (abd7a558a8f9)`; an editable install prints just `kblam 0.1.0`, and one without installed metadata prints `kblam (version unknown)`). |
+| `kblam --version` | Print the installed version, and the commit it was built from when its metadata records one (`kblam 0.1.0 (abd7a558a8f9)`; an editable or directory install prints just `kblam 0.1.0`, and one without installed metadata prints `kblam (version unknown)`). |
 | `kblam init [--opencode\|--no-opencode] [--update]` | Set up the current git repository; `--opencode` forces the OpenCode files, `--no-opencode` leaves them out, `--update` refreshes the files kblam owns. |
 | `kblam opencode-hook` | The OpenCode plugin's entry point, not meant to be run by hand. |
 
@@ -286,13 +286,14 @@ The parts that act while an agent works run under Claude Code and OpenCode. Clau
 that deny direct writes to the knowledge base, a Stop hook that validates anything that got past
 them, a rule for reading findings and a skill for writing them. OpenCode gets the same deny and
 idle protections from what `kblam init` writes: a project plugin that refuses the same writes and
-commands, and an idle check that blocks a session while the knowledge base fails `kblam validate`;
-a reading block goes into `AGENTS.md` (or `CLAUDE.md`), and the skill is copied under
-`.opencode/skills/`. With any other agent, `kblam put` still refuses a bad write and the git
-pre-commit hook still refuses a commit whose knowledge base fails the rules, but nothing stops a
-direct write under `findings/` or `research-review/`, and Jev does not compare a finding written
-that way with the others unless someone runs `kblam check`. Such an agent also has to be pointed at
-the rule and the skill that `kblam init` installs, since nothing loads them by itself.
+commands, and an idle check that blocks a session when the knowledge base was changed outside
+kblam and fails `kblam validate`; a reading block goes into `AGENTS.md` (or `CLAUDE.md`), and the
+skill is copied under `.opencode/skills/`. With any other agent, `kblam put` still refuses a bad
+write and the git pre-commit hook still refuses a commit whose knowledge base fails the rules, but
+nothing stops a direct write under `findings/` or `research-review/`, and Jev does not compare a
+finding written that way with the others unless someone runs `kblam check`. Such an agent also has
+to be pointed at the rule and the skill that `kblam init` installs, since nothing loads them by
+itself.
 
 By default, each `kblam put` sends the claim paragraph and scope of the new finding, and of up to
 30 similar existing findings, to the model `kblam.toml` names (Liquid d1.2-ultra, from Liquid AI,
