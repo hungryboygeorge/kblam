@@ -397,9 +397,10 @@ Boundaries:
   about evidence and work, not findings: K4–K9 do not apply to them, and `kblam check` never sends
   them to Jev.
 - **Trust boundary.** The independence checks compare declared names; they authenticate no one
-  (§5.2.2). The hooks are best effort (§8), and validation checks the tree as it stands: history
-  that arrives by clone or `git pull` is trusted input. The record-ID registry (§5.2.6) reports a
-  deleted or renamed record only on a machine that saw the record.
+  (§5.2.2). The hooks are best effort (§8), and validation checks the tree as it stands (under
+  `validate --commit`, the commit's index: §8 item 4): history that arrives by clone or `git pull`
+  is trusted input. The record-ID registry (§5.2.6) reports a deleted or renamed record only on a
+  machine that saw the record.
 
 A source repository may live under `resources/` (for example, `resources/mx-docs/`). A finding
 that cites a file there needs that folder, or an enclosing folder such as `resources`, in
@@ -1086,7 +1087,10 @@ A section with no records reads `None.`. Cells are escaped as in the findings in
 
 - **One snapshot, one source reader.** `KBView` holds the review records' bytes beside the
   findings', and K13–K15 run on the same view as K1–K12, so `put` validates findings and records as
-  they would be after the write. One source reader per validation serves K4, K5, K10 and K13–K15.
+  they would be after the write. `validate --commit` builds the same view from the git index
+  instead of the working tree (§8 item 4), and the source reader reads a path outside the two
+  roots from the index's blob too, so a staged deletion is missing and an untracked file is read
+  from the disk. One source reader per validation serves K4, K5, K10 and K13–K15.
   It keys a working file by its canonical key, a blob by (worktree toplevel, object ID) and a
   snapshot by its canonical key and sha256. Each entry holds the bytes and their sha256, so two
   versions of one path never share an entry, and each distinct identity is read once per
@@ -1628,7 +1632,7 @@ prints the kblam version and, for an install that records the commit it was buil
 | `kblam put <file>` | **the only way into `findings/` and the review root**; a `source-challenge-`/`claim-task-`/`checked-use-` file is a record put (§5.2.5). For a finding: validate the KB as it would be after the move + Jev check + move into place + regenerate the index and `tree.hash` (below). A staged file with an existing ID replaces that finding in place (the old file is removed if the slug or topic changed). Any refusal leaves `findings/` unchanged; an I/O failure part-way through is reported by the journal (§5.2.6). A `same_fact` or `cannot_both_be_true` reject on a pair already resolved `distinct` at another state hash installs the finding with an open review item instead (§6.4). A refusal that recorded item(s) adds "The recorded item(s) are listed by kblam items." to its last line, before the skill pointer. |
 | `kblam validate` | all deterministic rules (§5, K13–K15 included) plus open review and unchecked items (an open review item fails, including one a demoted reject leaves, §6.4; open rejected items do not count); prints warnings and pending claim tasks without failing; no network; non-zero exit on failure. Its failure line counts the errors and names the root that holds them: "N error(s) in findings/", "in research-review/", or "in findings/ and research-review/" |
 | `kblam validate --record` | check (as `kblam check` with no IDs, so this form may ask Jev) the findings not yet checked at their current fingerprint, then, on a clean result, write `tree.hash` for the current tree: the explicit way to accept a legitimate out-of-band change such as `git pull` or `git checkout`. With no `tree.hash` yet, as on a fresh clone, it asks Jev nothing: it runs the full deterministic validation, records a clean tree, marks every finding as accepted from the repository and creates the registry from any review records present (§8 item 3). `--forget-missing` also drops review record IDs whose records are gone from the registry, printing each (§5.2.6). |
-| `kblam validate --commit` | as `kblam validate`, for the commit being made, with the checks of §8 item 4; what the pre-commit hook runs |
+| `kblam validate --commit` | as `kblam validate`, for the commit being made: the rules judge the git index (what the commit will hold), not the working tree, with the checks of §8 item 4; what the pre-commit hook runs. With `--record` it still writes `tree.hash` from the working tree: `tree.hash` records what is on disk. |
 | `kblam approve-config` | show how `kblam.toml` differs from the last commit (from the template `kblam init` writes when no commit holds it), check it loads, and on an interactive terminal ask a person to approve it for commits on this machine; with no terminal, approve nothing and exit 1 |
 | `kblam check [F-…]` | §6 check of the named findings, or of every finding with no complete check at its current fingerprint; writes nothing under `findings/`; what fires becomes review items, each printed with the earlier resolution and both claims when its pair was resolved distinct before (§6.4) |
 | `kblam check --pending` | re-run the check of each finding with an open unchecked item |
@@ -2518,16 +2522,24 @@ exits 0; the decision travels only in the JSON on stdout (desk-hooks H4–H6).
    an approval of the template it writes, so the first commit of an unedited `kblam.toml` needs
    none.
 
-   **What is validated** (M6.10). `--commit` runs the K rules on the working tree, and checks
-   that the commit holds that tree and that it respects what is committed. Before M6.10 it
-   validated the working tree only, so it could pass a commit that left out part of a put (a new
-   finding staged without its regenerated `INDEX.md`), and one open item, or a Jev outage, blocked
-   every commit on the machine, code-only commits included. Now:
-   - It refuses a commit while any file under the KB root or the review root has unstaged
-     changes or is untracked, so the findings and records it validates are the tree being committed.
+   **What is validated** (M6.10). `--commit` runs the K rules on the commit git is making, not the
+   working tree: its view is built from the git index, the bytes the commit will hold. Before
+   M6.10 it validated the working tree only, so it could pass a commit that left out part of a put
+   (a new finding staged without its regenerated `INDEX.md`), and one open item, or a Jev outage,
+   blocked every commit on the machine, code-only commits included. Now:
+   - Worktree changes under the two roots that the commit does not hold are ignored, and one
+     note names them: "this commit validates the index, not the working tree; these worktree
+     changes are not in it: <paths>. Stage the ones the commit needs (git add <path>), or leave
+     them for another commit." They do not refuse it, so another agent's unstaged work does not
+     block this one's commit. `git commit -a` and `git commit <paths>` are covered through the
+     temporary index git hands the hook in `GIT_INDEX_FILE`. A staged path edited again in the
+     worktree is allowed, since the commit holds the staged bytes; the note names it. A staged
+     deletion is what the commit holds: the disk's copy is not validated, and K2 and K10 report
+     the evidence as gone, as on a clone.
    - The open-item condition applies only to a commit that changes a file under the KB root,
-     the review root or `kblam.resolutions.jsonl`; other commits are not blocked by open items.
-     The K rules apply to every commit.
+     the review root or `kblam.resolutions.jsonl`; here "changes" is the commit's staged change
+     set, so a worktree edit the commit does not hold is not one. Other commits are not blocked by
+     open items. The K rules apply to every commit.
    - It refuses a commit that modifies or deletes a file under an `evidence_roots` or
      `history_dirs` folder that the last commit holds (adding files is allowed), because evidence
      is immutable (P3) and reported findings quote the retired documents (K11). A person who must
@@ -2546,6 +2558,15 @@ exits 0; the decision travels only in the JSON on stdout (desk-hooks H4–H6).
      and to approve the change with kblam approve-config before committing. Otherwise cite a file
      that is committed".
    - It refuses a commit whose `kblam.resolutions.jsonl` does not parse.
+   - The K7 and K13 index errors name the whole step under `--commit`: run `kblam index` (or
+     `kblam review index`), then `git add findings/INDEX.md` (or `research-review/INDEX.md`),
+     because regenerating the working file alone does not put it in the commit. K13's registry
+     check (§5.2.6) also reads the commit: a record another agent has left on disk, and that neither
+     the index nor HEAD holds, is not this commit's missing record, since the commit neither adds
+     nor deletes it; a record HEAD holds and the commit drops is still reported. A review root that
+     exists only because of an untracked file has no index to keep.
+   - With `--record`, `tree.hash` is written from the working tree, not the index: it records what
+     is on disk.
 
 5. **Librarian agent** (optional; proposed by the user 2026-09-23; see §8.1).
 

@@ -128,7 +128,7 @@ and the finding is replaced in place. SPEC.md §4 and the installed skill descri
 | `kblam put <file>` | Validate, run the Jev check, and move a staged finding into `findings/`; for a staged review record, validate it and move it into `research-review/`. A refusal that recorded items adds a sentence pointing to `kblam items`; a `same_fact` or `cannot_both_be_true` reject on a pair that was resolved distinct before installs the finding with an open review item instead. |
 | `kblam validate` | Run every rule and list open review items; exit 1 on any failure. |
 | `kblam validate --record` | Accept a change made outside kblam (a `git pull`, say) once the tree is clean. |
-| `kblam validate --commit` | Also check the commit itself: it must hold `findings/` and `research-review/` as they are on disk, may not change committed evidence, and may not change `kblam.toml` without approval. The pre-commit hook runs this. |
+| `kblam validate --commit` | Also check the commit being made: the rules judge what is staged, not the working tree, so another agent's unstaged changes to findings or review records are named in a note and do not block it. It may not change committed evidence, and may not change `kblam.toml` without approval. The pre-commit hook runs this. |
 | `kblam approve-config` | Show how `kblam.toml` changed and, at a terminal, approve it for commits on this machine. |
 | `kblam check [<id> ...]` | Jev-check findings already in the tree: those named, or every one not checked since its claim, label, scope, quantities or evidence last changed. |
 | `kblam check --pending` | Retry the findings Jev could not answer for. |
@@ -181,10 +181,10 @@ the review records under `research-review/`; both `kblam review list`'s empty ou
 put's last line point to `kblam items`.
 
 An open review item, or an unchecked item left when Jev could not be reached, makes
-`kblam validate` fail until the item is closed, and the pre-commit hook refuses commits that
-change `findings/`, `research-review/` or `kblam.resolutions.jsonl` meanwhile; other commits go
-through. A `restates_and_extends` item is not raised when either finding lists the other in
-`depends_on`, or when the finding it would restate is `reported` and the new one is not; the put
+`kblam validate` fail until the item is closed, and the pre-commit hook refuses a commit whose
+staged changes touch `findings/`, `research-review/` or `kblam.resolutions.jsonl` meanwhile; other
+commits go through. A `restates_and_extends` item is not raised when either finding lists the other
+in `depends_on`, or when the finding it would restate is `reported` and the new one is not; the put
 prints a `not raised:` line instead. A review item closes when either of its findings is rewritten
 (the `put` re-checks the pair and raises a new item if a verdict still fires), when a restates
 item's pair gains a `depends_on` link and the next put or a check naming either finding sees the
@@ -274,10 +274,10 @@ idle protections from what `kblam init` writes: a project plugin that refuses th
 commands, and an idle check that blocks a session while the knowledge base fails `kblam validate`;
 a reading block goes into `AGENTS.md` (or `CLAUDE.md`), and the skill is copied under
 `.opencode/skills/`. With any other agent, `kblam put` still refuses a bad write and the git
-pre-commit hook still refuses a commit while `kblam validate` fails, but nothing stops a direct
-write under `findings/` or `research-review/`, and Jev does not compare a finding written that way
-with the others unless someone runs `kblam check`. Such an agent also has to be pointed at the rule
-and the skill that `kblam init` installs, since nothing loads them by itself.
+pre-commit hook still refuses a commit whose knowledge base fails the rules, but nothing stops a
+direct write under `findings/` or `research-review/`, and Jev does not compare a finding written
+that way with the others unless someone runs `kblam check`. Such an agent also has to be pointed at
+the rule and the skill that `kblam init` installs, since nothing loads them by itself.
 
 By default, each `kblam put` sends the claim paragraph and scope of the new finding, and of up to
 30 similar existing findings, to the model `kblam.toml` names (Liquid d1.2-ultra, from Liquid AI,
@@ -294,7 +294,9 @@ commands still call this check `jev`.
 kblam also assumes that someone other than a finding's author settles the review items the Jev
 check raises, and decides the review records an author files: a librarian agent if one is deployed,
 else a coordinating agent. While an item is open, `kblam validate` fails, and the pre-commit hook
-refuses any commit that changes the knowledge base.
+refuses any commit that changes the knowledge base. Another agent's unstaged changes to findings or
+review records do not block your commit: the hook judges the commit, and names what it left out in
+a note.
 
 kblam is at version 0.1.0 and was built for one research project. It is installed from its GitHub
 repository, needs Python 3.11 or newer, uv and git, and comes with no warranty and no support.
