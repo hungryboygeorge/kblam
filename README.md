@@ -125,7 +125,7 @@ and the finding is replaced in place. SPEC.md §4 and the installed skill descri
 |---|---|
 | `kblam new <topic> "<title>"` | Stage a skeleton for a new finding and print its path. |
 | `kblam edit <id>` | Stage a copy of an existing finding for rewriting. |
-| `kblam put <file>` | Validate, run the Jev check, and move a staged finding into `findings/`; for a staged review record, validate it and move it into `research-review/`. |
+| `kblam put <file>` | Validate, run the Jev check, and move a staged finding into `findings/`; for a staged review record, validate it and move it into `research-review/`. A refusal that recorded items adds a sentence pointing to `kblam items`; a `same_fact` or `cannot_both_be_true` reject on a pair that was resolved distinct before installs the finding with an open review item instead. |
 | `kblam validate` | Run every rule and list open review items; exit 1 on any failure. |
 | `kblam validate --record` | Accept a change made outside kblam (a `git pull`, say) once the tree is clean. |
 | `kblam validate --commit` | Also check the commit itself: it must hold `findings/` and `research-review/` as they are on disk, may not change committed evidence, and may not change `kblam.toml` without approval. The pre-commit hook runs this. |
@@ -143,13 +143,14 @@ and the finding is replaced in place. SPEC.md §4 and the installed skill descri
 | `kblam challenge new\|edit\|pin\|show\|uses` | Stage a source challenge (on an earlier commit with `--rev`) or a copy of an open one, pin its source's version, print it, or list the finding excerpts a confirmed one affects (see Review records below). |
 | `kblam task new\|edit\|show` | Stage a claim task on a finding or a copy of an open one, or print it. |
 | `kblam use review <challenge> <id> <excerpt-ordinal>` or `kblam use review-all <challenge>` | Stage a checked use of a finding excerpt that a confirmed challenge affects; `review-all` stages one for each affected excerpt that no use covers, names or has staged yet. |
-| `kblam review decide\|rebind\|list\|index` | Record a decision that changes a record's status, bind a task or use again to an edited finding, list the records, or regenerate `research-review/INDEX.md`. |
+| `kblam review decide\|rebind\|list\|index` | Record a decision that changes a record's status, bind a task or use again to an edited finding, list the records, or regenerate `research-review/INDEX.md`. `kblam review list` lists review records only; the Jev items are listed by `kblam items`. |
 | `kblam recheck [<id> ...]` | Run findings' `check:` commands, each only once it is approved on this machine: the agent running it approves each new or changed command with `kblam recheck <id> --approve <digest>`, unless `recheck_person_approval = true` leaves that to a person at a terminal; `--list` shows which are approved. |
 | `kblam upgrade` | Move a knowledge base and this machine's state from an older kblam to the current formats (see below). |
 | `kblam index` | Regenerate `findings/INDEX.md`. |
 | `kblam cost` | Summarise Jev requests, tokens and spend by day and by kind. |
 | `kblam prompt-id` | Print the ids of this project's Jev question wording, the whole and each question's own. |
 | `kblam jev-smoke` | Ask Jev one synthetic pair and one question, as a live check of the key and endpoint. |
+| `kblam --version` | Print the installed version, and the commit it was built from when its metadata records one (`kblam 0.1.0 (abd7a558a8f9)`; an editable install prints just `kblam 0.1.0`). |
 | `kblam init [--update]` | Set up the current git repository. |
 
 `kblam hook <event>` is the entry point for the Claude Code hooks and is not meant to be run by
@@ -166,6 +167,15 @@ Jev's verdicts are gated by thresholds that a calibration run measured for one s
 records both. If the model that answers or your wording differs from what the thresholds were
 measured on, no Jev verdict rejects a write: every one that fires becomes a review item, and kblam
 warns that recalibration is needed. Quantity conflicts still reject, because code decides them.
+
+A put can also succeed with an open review item when the pair was closed distinct before. If Jev
+says a new or edited finding restates or contradicts a finding, and an adjudicator already resolved
+that pair distinct, kblam installs the finding and opens a review item that shows the earlier reason
+and each changed claim then and now. `kblam validate` fails until the coordinator settles it with
+`kblam resolve ... --distinct` or `--reaffirm`, as the item says; a pair never resolved distinct is
+still refused. `kblam items` lists the review, rejected and unchecked items that Jev's check raises,
+while `kblam review list` lists only the review records under `research-review/`; both
+`kblam review list`'s empty output and a refused put's last line point to `kblam items`.
 
 An open review item, or an unchecked item left when Jev could not be reached, makes
 `kblam validate` fail until the item is closed, and the pre-commit hook refuses commits that

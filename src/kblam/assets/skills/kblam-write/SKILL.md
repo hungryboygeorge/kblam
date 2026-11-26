@@ -102,6 +102,15 @@ Jev and quantity rejects (exit 4) report every verdict that fired, review ones i
 `same_fact` (the existing finding already states this), `cannot_both_be_true` (probable conflict),
 `revision` (this reads as a correction), `quantity_conflict` (same quantity, different value).
 
+A `revision` reject means the same as any correction reject: edit the original finding so it states
+the current fact directly, rather than writing a new finding that corrects it. Its message names
+what tends to trigger it: a negation opener ("X does not carry Y") or "the KB states the opposite:"
+tends to read as a correction, so state "X carries Z".
+
+A refused put that recorded items adds "The recorded item(s) are listed by kblam items." to its
+last line. When it recorded none (a repeated refusal over an already open item, or a
+`quantity_conflict`), that sentence is absent and the verdict line names the `R-…` inline.
+
 "F-NNNN changed since your edit" means another write replaced it: move your staged copy out of
 `.kblam/staging/`, `kblam edit F-NNNN` again and reapply your change.
 
@@ -244,7 +253,8 @@ change and every other field must be put as installed ("source-challenge-0001 ch
 edit; run kblam challenge edit source-challenge-0001 again" means another write replaced it). A use
 has no edit command: a changed use needs a new `kblam use review`, or `kblam review rebind` when
 only its bindings moved. `kblam review list` shows each record's status and whether its binding is
-still current; `kblam review list --open` shows the open ones.
+still current; `kblam review list --open` shows the open ones. It lists review records, not Jev
+items: `kblam items` lists those.
 
 **K13 to K15 refusals.** K13 is record integrity, K14 is an affected use, K15 is a task binding. A
 record put that refuses one writes nothing. A finding put is refused only when it adds an affected
@@ -300,9 +310,9 @@ their search hits first. That is the failure kblam exists to stop; the check can
 rewording, so passing it that way fixes nothing.
 
 A reject is not always right: Jev sometimes reads two findings that state distinct facts as one
-fact, or a direct statement as a correction, so each rejecting verdict is also recorded as a
-rejected item (`R-…`) in `.kblam/review.jsonl` and printed with its ID. A rejected item is not in
-`{{kb_root}}/`, so it does not fail `kblam validate`: send the ID to the coordinator (or the
+fact, or a direct statement as a correction, so each verdict that refuses the put is also recorded
+as a rejected item (`R-…`) in `.kblam/review.jsonl` and printed with its ID. A rejected item is not
+in `{{kb_root}}/`, so it does not fail `kblam validate`: send the ID to the coordinator (or the
 librarian if one is deployed) and carry on. When Jev did misread it, they close it with
 `kblam resolve R-… --distinct "<reason>"`, and putting the unchanged staged file then goes through.
 
@@ -330,10 +340,21 @@ item is open:
 - `low_confidence`: the decision model could not place the pair; read both findings.
 - Reject verdicts that `kblam check`, `kblam audit` or the Stop hook find on findings already in
   `{{kb_root}}/`.
+- A `same_fact` or `cannot_both_be_true` reject on a pair that was resolved distinct before no
+  longer refuses the put: the finding is installed, and an open review item shows the earlier reason
+  and each changed finding's claim then and now. `kblam validate` fails until an adjudicator settles
+  it with `kblam resolve R-XXXXXXXX --distinct "<reason>"` when the findings state distinct facts, or
+  `--reaffirm` when the earlier reason still holds, as the item says. A pair never resolved
+  distinct is still rejected.
 
 Changing either finding's claim, label, scope, quantities or evidence closes the item (the put
-re-checks the pair and raises a new item if a verdict still fires). `kblam items` lists the open
-items. `.kblam/review.jsonl` is a log: it keeps every closed line, with at most one open line per
+re-checks the pair and raises a new item if a verdict still fires).
+
+`kblam items` lists the open review, rejected and unchecked items, and shows a re-raised pair's
+earlier reason; `kblam review list` lists only the review records under `{{review_root}}/`, not
+these items, and says so when it has none.
+
+`.kblam/review.jsonl` is a log: it keeps every closed line, with at most one open line per
 ID, so a line for an ID may be closed above the open item that carries it. The coordinator, or the
 librarian if one is deployed, decides each item, never the author
 whose write raised it. The one exception: the librarian may close a `low_confidence` item its own

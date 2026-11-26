@@ -124,11 +124,11 @@ Research behind this design (the sources are listed under "About this document")
 
 | Failure mode | Mechanisms |
 |---|---|
-| 1. A falsified claim stays; the correction is appended elsewhere | P1 (edit in place); K4 and K5 (revision language); the `revision` and `cannot_both_be_true` verdicts refuse a correcting finding (§6.4); the adjudicator owns the old finding (§8.1) |
-| 2. New documents or sections supersede old ones | One claim per file (§4); K8 (nothing but findings in the KB); K9 and `same_fact` refuse a restatement; the Stop and pre-commit hooks catch writes that bypass `put` (§8) |
+| 1. A falsified claim stays; the correction is appended elsewhere | P1 (edit in place); K4 and K5 (revision language); `revision` refuses a correcting finding, and `cannot_both_be_true` refuses one unless the pair was already resolved `distinct` at another state, when it opens a review item instead (§6.4); the adjudicator owns the old finding (§8.1) |
+| 2. New documents or sections supersede old ones | One claim per file (§4); K8 (nothing but findings in the KB); K9 and `same_fact` refuse a restatement; a `same_fact` on a pair already resolved `distinct` at another state opens a review item instead (§6.4); the Stop and pre-commit hooks catch writes that bypass `put` (§8) |
 | 3. Hand-maintained indexes go stale | P5; `INDEX.md` is generated and checked byte for byte (K7) |
 | 4. Failed experiments are kept whole, with a correction appended | P2 and P3 (the negative result is the current fact; raw records stay in evidence packages); K6 bounds a finding's length; K4, K5 and `revision` catch the appended correction. No rule recognises a whole experiment written up as one finding: only the adjudicator's reading does (§8.1) |
-| 5. The same fact is copied into several files | P6; K9, `same_fact`, `restates_and_extends` and `quantity_conflict` (§6); `kblam rm` after a merge (§7); the librarian replaces desk answers files (§8.1) |
+| 5. The same fact is copied into several files | P6; K9, `same_fact`, `restates_and_extends` and `quantity_conflict` (§6; a `same_fact` on a pair already resolved `distinct` at another state opens a review item instead, §6.4); `kblam rm` after a merge (§7); the librarian replaces desk answers files (§8.1) |
 | Self-reports are not evidence | Every rule is a check on the files (P4), run by `put`, `validate`, the Stop hook and the pre-commit hook (§8) |
 
 ## 2. Principles (decided with the user)
@@ -1019,7 +1019,7 @@ copy time. `.kblam/review-receipts/` is kblam's state and is guarded like the re
 | `kblam review decide <ID> --status S --by NAME --reason TEXT --expect D [--evidence PROVENANCE:PATH:LOCATOR]…` | append a decision (§5.2.2) after checking the transition, independence and the kind's closing requirements |
 | `kblam review rebind <ID> --by NAME --reason TEXT --expect D [--evidence PROVENANCE:PATH:LOCATOR]… [--reopen]` | for a claim task or checked use whose status is not `stale`: recompute its bindings from the installed finding (and, for a checked use, from the challenge's current subject digest), then append a decision. With `--reopen` the decision sets `open`. Without it the decision keeps the status, and a closed record passes that status's closing checks again: independence, and for a task its primary evidence, cited again with `--evidence`. A checked use is refused unless its challenge is confirmed with an available source. It keeps its excerpt: the one at `ordinal` if that still has `tag_sha256`, else the only excerpt that has it; if none or several have it, rebind refuses and says to stage a new use. |
 | `kblam review index` | regenerate `<review root>/INDEX.md` |
-| `kblam review list [--open]` | one line per record: ID, kind, status, subject digest (12 hex), subject, and current or stale |
+| `kblam review list [--open]` | one line per record: ID, kind, status, subject digest (12 hex), subject and whether its binding is current (Jev items are listed by `kblam items`) |
 
 - **`--expect D`.** `decide`, `rebind` and `pin` act on the record the actor inspected. `D` is the
   subject digest that `show` or `list` printed, or a prefix of at least 12 hex digits. The command
@@ -1030,6 +1030,10 @@ copy time. `.kblam/review-receipts/` is kblam's state and is guarded like the re
   hashes the file and pins it by the §5.2.2 rule; a directory is refused. The provenance must be in
   `[review] provenance`, and `computed` is refused ("--evidence provenance 'computed' is only for a
   source challenge's basis, which records the script and its inputs").
+- **`review list` vs `items`.** `kblam review list` lists the review records. When there are none it
+  prints "kblam review list: no review records. kblam items lists review and rejected items."; when
+  none is open, `--open` prints "kblam review list: no open review records. kblam items lists review
+  and rejected items." Jev's review and rejected items are listed by `kblam items`, not here (§7).
 - A decision's `date` is today's. Its `bind` is the subject digest after the command's other
   changes (for `rebind`, after the new bindings).
 - Diagnostics name every identity kblam parsed (record, source version, finding, excerpt ordinal)
@@ -1382,7 +1386,7 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
 |---|---|---|---|
 | `same_fact` | p ≥ 0.56, confidence ≥ 0.45 | **reject** | "F-0088 already states this; edit F-0088 instead" |
 | `cannot_both_be_true` | p ≥ 0.46, confidence ≥ 0.33 | **reject** | "probable conflict with F-0102 (p=…): rewrite F-0102 in place so it states the current fact, or correct this finding" |
-| `revision` | noul ≥ 0.92 | **reject** | "this reads as a correction; rewrite the original finding instead" |
+| `revision` | noul ≥ 0.92 | **reject** | "this reads as a correction; rewrite the original finding instead. A negation opener ("X does not carry Y") or "the KB states the opposite:" can trigger this; state the current fact directly, for example "X carries Z"." |
 | `quantity_conflict` (§6.3) | code | **reject** | §6.3 |
 | `restates_and_extends` | p ≥ 0.50, confidence ≥ 0.37 | **review**; not raised for a pair linked by `depends_on` or against a reported finding (below) | "this restates F-0088 and adds detail; move the detail into F-0088 (kblam edit F-0088)" |
 | `low_confidence` | no verdict fires on the pair and confidence < 0.3 | **review** | "the decision model could not place this against F-0102 (winner …, confidence …); read both" |
@@ -1390,6 +1394,21 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
 
 - **Reject:** `put` refuses and `findings/` is unchanged. It reports every verdict that fired,
   review ones included, so the author fixes everything in one pass.
+- **Reject on a pair resolved distinct before (M6.12).** When a `same_fact` or
+  `cannot_both_be_true` verdict fires on an ID pair with an earlier `distinct` resolution at any
+  state hash (Resolutions, below), `put` demotes it from reject to review: it installs the finding
+  and records an open review item, which names the pair, the earlier reason and the claim history
+  (Review, below). Plain `kblam validate` fails while the item is open, so a commit is refused
+  until an adjudicator settles it with `kblam resolve <item-id> --distinct` or `--reaffirm`
+  (Resolutions, below); the item's own text names the next step. A pair never resolved `distinct`
+  still rejects. A `revision` verdict (one side) and `quantity_conflict` (code) are unchanged, and
+  a resolution at the pair's current state hashes still suppresses the verdict as before. If
+  another reject verdict also fires, the put is refused all the same, and the demoted item is
+  recorded on the next put that goes in.
+- **`revision` wording (M6.12).** The `revision` reject message names what tends to trigger it: a
+  negation opener ("X does not carry Y") or "the KB states the opposite:" tends to read as a
+  correction. The fix is the same as for any correction: `kblam edit` the original finding so it
+  states the current fact directly, for example "X carries Z".
 - **Rejected items** (user decision delegated to the coordinator, 2026-09-24). Jev can reject a
   pair of distinct facts, most often "the interface supports X" against "this program does not
   use X", and can read a direct statement as a correction. Rewording to get past a reject is
@@ -1593,14 +1612,17 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
 
 ## 7. Commands
 
-Every command but `init` takes `--root <dir>` to name the repository root (§4).
+Every command but `init` takes `--root <dir>` to name the repository root (§4). `kblam --version`
+prints the kblam version and, for an install that records the commit it was built from, its first
+12 hex digits: `kblam 0.1.0 (abd7a558a8f9)`. An editable or directory install prints
+`kblam 0.1.0`, and one with no installed distribution metadata prints `kblam (version unknown)`.
 
 | Command | Purpose |
 |---|---|
 | `kblam new <topic> "<title>"` | allocate the next ID (below), write a skeleton to `.kblam/staging/F-NNNN-<slug>.md`, print the path |
 | `kblam edit <id>` | copy an existing finding to staging for rewriting in place (P1), record its edit base (below) and print the path; refused while a copy of that ID is staged |
-| `kblam put <file>` | **the only way into `findings/` and the review root**; a `source-challenge-`/`claim-task-`/`checked-use-` file is a record put (§5.2.5). For a finding: validate the KB as it would be after the move + Jev check + move into place + regenerate the index and `tree.hash` (below). A staged file with an existing ID replaces that finding in place (the old file is removed if the slug or topic changed). Any refusal leaves `findings/` unchanged; an I/O failure part-way through is reported by the journal (§5.2.6). |
-| `kblam validate` | all deterministic rules (§5, K13–K15 included) plus open review and unchecked items (open rejected items do not count); prints warnings and pending claim tasks without failing; no network; non-zero exit on failure. Its failure line counts the errors and names the root that holds them: "N error(s) in findings/", "in research-review/", or "in findings/ and research-review/" |
+| `kblam put <file>` | **the only way into `findings/` and the review root**; a `source-challenge-`/`claim-task-`/`checked-use-` file is a record put (§5.2.5). For a finding: validate the KB as it would be after the move + Jev check + move into place + regenerate the index and `tree.hash` (below). A staged file with an existing ID replaces that finding in place (the old file is removed if the slug or topic changed). Any refusal leaves `findings/` unchanged; an I/O failure part-way through is reported by the journal (§5.2.6). A `same_fact` or `cannot_both_be_true` reject on a pair resolved `distinct` before installs the finding with an open review item instead (§6.4). A refusal that recorded item(s) adds "The recorded item(s) are listed by kblam items." to its last line, before the skill pointer. |
+| `kblam validate` | all deterministic rules (§5, K13–K15 included) plus open review and unchecked items (an open review item fails, including one a demoted reject leaves, §6.4; open rejected items do not count); prints warnings and pending claim tasks without failing; no network; non-zero exit on failure. Its failure line counts the errors and names the root that holds them: "N error(s) in findings/", "in research-review/", or "in findings/ and research-review/" |
 | `kblam validate --record` | check (as `kblam check` with no IDs, so this form may ask Jev) the findings not yet checked at their current fingerprint, then, on a clean result, write `tree.hash` for the current tree: the explicit way to accept a legitimate out-of-band change such as `git pull` or `git checkout`. With no `tree.hash` yet, as on a fresh clone, it asks Jev nothing: it runs the full deterministic validation, records a clean tree, marks every finding as accepted from the repository and creates the registry from any review records present (§8 item 3). `--forget-missing` also drops review record IDs whose records are gone from the registry, printing each (§5.2.6). |
 | `kblam validate --commit` | as `kblam validate`, for the commit being made, with the checks of §8 item 4; what the pre-commit hook runs |
 | `kblam approve-config` | show how `kblam.toml` differs from the last commit (from the template `kblam init` writes when no commit holds it), check it loads, and on an interactive terminal ask a person to approve it for commits on this machine; with no terminal, approve nothing and exit 1 |
@@ -1610,11 +1632,11 @@ Every command but `init` takes `--root <dir>` to name the repository root (§4).
 | `kblam index` | regenerate `findings/INDEX.md` from frontmatter and write `tree.hash` (by the tree.hash rule, §8). Deterministic: a fixed header line, topics in sorted order, one table row per finding (ID link, title, label, scope) in ID order, no timestamps. |
 | `kblam ack <dependent> <target>` | record the target's current fingerprint in the dependent's `depends_on` after re-reading the target (K3). Edits only that value (round-trip YAML), then rewrites `tree.hash` by the tree.hash rule. `--all <target>` is deliberately absent: each dependent is re-read and acked on its own. `ack` first prints the target's claim as it stood at the recorded fingerprint (the version in git history that has it, found for an old-format stamp too) beside its current claim, so the re-reading has something to read. |
 | `kblam deps <id>` | list the finding's dependents and dependencies, with suspect ones marked |
-| `kblam resolve <item-id> --distinct "<reason>"` | close a review or rejected item that Jev misread, and record the resolution (§6.4) |
-| `kblam resolve <item-id> --reaffirm` | close a review item on a pair resolved distinct before, when the earlier reason still holds, recording that resolution again at the findings' current state hashes with its first reason and date (§6.4) |
+| `kblam resolve <item-id> --distinct "<reason>"` | close a review or rejected item that Jev misread, including the review item a demoted reject leaves (§6.4), and record the resolution |
+| `kblam resolve <item-id> --reaffirm` | close a review item on a pair resolved distinct before, when the earlier reason still holds, recording that resolution again at the findings' current state hashes with its first reason and date (§6.4); the way to settle a demoted reject whose earlier reason still holds |
 | `kblam rm <id> --merged-into <target>` | remove a finding after a merge moved everything it stated into `<target>` (§8.1). Refused while another finding depends on it (edit each dependent to depend on `<target>` first), while `<target>` is not in the KB, or while one of its quantities is missing from `<target>` with the same value and unit. Under the lock it removes the file and a topic folder left empty, regenerates `INDEX.md`, applies the tree.hash rule and closes the finding's open items; the reason for the removal goes in the commit message. Refused also while a review record that is not retired links the finding; a retired record no longer links, so the refusal hands the dead end to the adjudicator, who retires each record that links it and then merges it into `<target>` (below). Records never follow a removed finding ("`rm` and `renumber` vs review records" below). An adjudicator's command (§8 item 2). |
 | `kblam renumber <path>` | give a new ID to one of two findings that share an ID, which K1 reports after the work of two clones is merged: rewrite that file's `id` and filename, re-key each `depends_on` entry whose recorded fingerprint (in either format, §5.1) shows it means that finding, append a copy under the new ID of each resolution whose state hash shows it means that finding (§6.4), so the verdicts it settled are not raised again, and list the other mentions of the old ID, each with the step that changes one through kblam where it meant the renumbered finding (below). A re-keyed finding's bytes change, so each claim task or checked use bound to it is made stale, and renumber lists each with the rebind command, as `put` does (§5.2.4). Refused when a review record that is not retired links the selected finding; a retired record no longer links, so the dead end goes to the adjudicator, who retires each record that links the selected file and then renumbers it ("`rm` and `renumber` vs review records" below). Records are never edited to follow it. |
-| `kblam items [--reworded] [--stats]` | list the open review, rejected and unchecked items, with the earlier resolution and both claims under an item on a pair resolved distinct before (§6.4). `--reworded` lists each rejected item whose finding later went in at a different fingerprint while the other side of the pair stayed as it was: a correction or rewording to pass, for the adjudicator to tell apart (§6.4); `put` records the fingerprint that went in when it closes a rejected item. `--stats` counts, per verdict, the items closed as distinct and those closed otherwise (§10.7) |
+| `kblam items [--reworded] [--stats]` | list the open review, rejected and unchecked items, with the earlier resolution and both claims under an item on a pair resolved distinct before (§6.4). This lists the Jev items; `kblam review list` lists the review records instead, and says so when it has none. `--reworded` lists each rejected item whose finding later went in at a different fingerprint while the other side of the pair stayed as it was: a correction or rewording to pass, for the adjudicator to tell apart (§6.4); `put` records the fingerprint that went in when it closes a rejected item. `--stats` counts, per verdict, the items closed as distinct and those closed otherwise (§10.7) |
 | `kblam recheck [F-…]` | run the `check:` commands (§4) of the named findings, in the order given, or of every finding, in ID order. At an interactive terminal it first shows a person each command that is new, changed, or whose named files changed since its approval, and asks; without one it runs only the approved commands and reports each other one as not approved, printing with it the block from which an agent approves it (the default) or, when `kblam.toml` sets `recheck_person_approval = true`, a line saying that only a person at a terminal approves it ("`kblam recheck`" below) |
 | `kblam recheck F-… --approve <digest>` | approve and run the one check whose block printed that digest: it covers the finding ID, the `check:` string exactly as written and the sha256 of every file the command names, so a changed command or file refuses it and prints the block and digest to approve instead; refused when `kblam.toml` sets `recheck_person_approval = true` |
 | `kblam recheck --list` | print each `check:` command with its approval state on this machine; run nothing |
@@ -1626,7 +1648,7 @@ Every command but `init` takes `--root <dir>` to name the repository root (§4).
 | `kblam hook <event>` | entry point for Claude Code hooks (§8) |
 | `kblam init [--update]` | set up the current git repository for kblam (§7.1); `--update` rewrites the files kblam owns to the installed version |
 | `kblam migrate …` | planned, not specified and not built: helpers for splitting an existing document into findings (§11 step 3, §13) |
-| `kblam challenge …`, `kblam task …`, `kblam use review …`, `kblam use review-all …`, `kblam review …` | source challenges, claim tasks, checked uses, decisions and the review index (§5.2.5) |
+| `kblam challenge …`, `kblam task …`, `kblam use review …`, `kblam use review-all …`, `kblam review …` | source challenges, claim tasks, checked uses, decisions and the review index (§5.2.5). `kblam review list` lists review records, not the Jev items: `kblam items` lists those (above) |
 
 Exit status: 0 success, including a `put` whose Jev questions went unanswered (the finding is in,
 with an open unchecked item); 1 refused (validation errors, open review or unchecked items, a
@@ -1698,9 +1720,10 @@ rebinds it; kblam put prints the kblam review rebind command for it."
   staged file into `findings/`, so the next copy `kblam edit` stages can carry a different name, and
   the refusal never computes a path from the installed name.
 - **The removal runs before the put.** A put of F-0012 that states F-0020's fact is refused while
-  F-0020 is installed: K9 or Jev's `same_fact` sees two installed findings stating one fact. So the
-  sequence edits a staged copy to add what F-0012 lacks, removes F-0020, and only then puts the
-  copy.
+  F-0020 is installed: K9 or Jev's `same_fact` sees two installed findings stating one fact. A
+  `same_fact` on a pair already resolved `distinct` at another state opens a review item instead
+  (§6.4), so the refusal is the common path; K9, when it fires, still refuses. So the sequence edits
+  a staged copy to add what F-0012 lacks, removes F-0020, and only then puts the copy.
 - **When F-0020 gives a quantity F-0012 lacks**, `kblam rm F-0020 --merged-into F-0012` refuses: a
   quantity of the finding being removed is missing from the target. The refusal names this route
   first, so the author checks it before choosing: add only that quantity to the copy, leaving
@@ -2673,11 +2696,18 @@ a skill would miss the moments it is for; writing guidance loaded into every rea
     `restates_and_extends`, name an existing finding: `kblam edit` that one so it states the current
     fact, rather than rewording the new one until it passes. Rewording to get past K9 or Jev is the
     failure this tool exists to stop (§8.1), and the skill says so and why. A `revision` reject
-    means the same: rewrite the original finding instead of writing a correction.
+    means the same: rewrite the original finding instead of writing a correction. Its message names
+    what tends to trigger it, a negation opener ("X does not carry Y") or "the KB states the
+    opposite:", so state the current fact directly, for example "X carries Z".
   - After a rewrite: which dependents became suspect, and `kblam ack` only after re-reading the
     target.
   - **Review items:**
     - what each verdict means;
+    - that a `same_fact` or `cannot_both_be_true` reject on a pair resolved `distinct` before is
+      demoted to an open review item: the put installs the finding, the item shows the pair, the
+      earlier reason and each changed claim then and now, and plain `validate` fails until an
+      adjudicator settles it with `--distinct` or `--reaffirm` as the item says; a pair never
+      resolved still rejects;
     - who decides: the coordinator, or the librarian if one is deployed (§8.1), never the author
       whose write raised the item. The one exception is the librarian closing a `low_confidence`
       item its own write raised (§8.1). An author sends the IDs to the librarian and carries on;
@@ -2693,7 +2723,9 @@ a skill would miss the moments it is for; writing guidance loaded into every rea
     - `resolve --distinct` is only for an item Jev misread: two findings that state distinct facts,
       or, for `revision`, a direct statement read as a correction. The reason names what differs,
       for a later reader. A `quantity_conflict` is never resolved;
-    - `kblam items`, and `kblam items --reworded` for telling a correction from rewording to pass;
+    - `kblam items` lists the review and rejected items, and `kblam items --reworded` tells a
+      correction from rewording to pass; `kblam review list` lists the review records, not these
+      items, and its empty line and a put's refusal point to `kblam items`;
     - that `resolve` and `rm` are the adjudicator's, and the adjudicator gate denies them to other
       agent types when `[kb] adjudicators` is set (§8 item 2).
   - Unchecked items: `kblam check --pending` once Jev is reachable.
@@ -3626,11 +3658,13 @@ exemption included)
   instead (§5.2.6, §8).
 - **The merge removes the other finding before the put (lead, 2026-10-06).** A put of the surviving
   finding that states the removed finding's fact is refused while that finding is installed (K9 or
-  Jev's `same_fact`), so the refusal says to work in one staged copy of the survivor, add what the
-  target states that the survivor does not yet, run `kblam rm <target> --merged-into <survivor>`,
-  then put the copy. Where the removed finding gives a quantity the survivor lacks, `rm` refuses it,
-  so that route is named first: put the copy with the quantity added and the survivor's claim left
-  as it is, edit the survivor again, add what the target states, remove the target, and put (§7).
+  Jev's `same_fact`); a `same_fact` on a pair already resolved `distinct` at another state opens a
+  review item instead (§6.4), so this refusal is the common path. The refusal says to work in one
+  staged copy of the survivor, add what the target states that the survivor does not yet, run
+  `kblam rm <target> --merged-into <survivor>`, then put the copy. Where the removed finding gives a
+  quantity the survivor lacks, `rm` refuses it, so that route is named first: put the copy with the
+  quantity added and the survivor's claim left as it is, edit the survivor again, add what the target
+  states, remove the target, and put (§7).
   The refusal for a linked finding names the same order (direction: user, 2026-10-05; order: lead,
   2026-10-06).
 - **kblam is run by agents (user, 2026-10-06).** The adjudicator and the record reviewers are
