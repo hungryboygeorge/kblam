@@ -2545,8 +2545,11 @@ exits 0; the decision travels only in the JSON on stdout (desk-hooks H4–H6).
      is immutable (P3) and reported findings quote the retired documents (K11). A person who must
      change committed evidence commits with `--no-verify`, knowing that the commit is then not
      validated.
-   - It warns about an `evidence` path or verbatim source that git does not track: that finding
-     passes K2 and K10 here and fails them on every clone. A cited path inside a nested Git
+   - It warns about an `evidence` path or verbatim source that git does not track and that the
+     commit leaves to the working tree (the path exists on disk, in neither the index nor HEAD):
+     that finding passes K2 and K10 here and fails them on every clone. A path the commit drops is
+     not warned about, even when the working tree still has it; K2 or K10 reports the missing
+     source instead. A cited path inside a nested Git
      repository under an evidence root is exempt: a folder with its own `.git` (a directory or the
      file a worktree or submodule has) is its own repository, not a file the outer repository
      should track; the root and the path are compared with `os.path.normcase`, so where the

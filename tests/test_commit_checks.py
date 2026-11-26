@@ -223,7 +223,8 @@ def test_a_staged_path_modified_again_in_the_worktree_is_allowed(gkb, capsys):
 
 def test_a_staged_deletion_is_what_the_commit_holds_not_a_disk_remnant(gkb, capsys):
     """The commit drops the evidence path, whatever the working tree keeps: K2 fails here as it would on
-    a clone, and the note names the remnant."""
+    a clone, the immutable-evidence refusal stands, and no untracked-citation warning says to stage the
+    deleted path again."""
     put(gkb, capsys, "F-0001", "motor", CLAIM_A, evidence="[evidence/2026-09-22-ratio/log.txt]")
     commit(gkb, "F-0001")
     git(gkb, "rm", "-q", "--cached", "evidence/2026-09-22-ratio/log.txt")
@@ -234,11 +235,13 @@ def test_a_staged_deletion_is_what_the_commit_holds_not_a_disk_remnant(gkb, caps
     assert ("K2 findings/calibration/F-0001-motor.md:7: evidence path evidence/2026-09-22-ratio/log.txt does "
             "not exist") in out
     assert "this commit changes evidence the last commit holds" in out  # the commit deletes committed evidence
+    assert "is not tracked by git" not in out
 
 
 def test_a_staged_verbatim_source_deletion_is_read_from_the_index(gkb, capsys):
     """K10's source read uses the commit's view too: the store drops the file even though the disk keeps
-    it, so the excerpt is no longer verbatim here, as on a clone."""
+    it, so the excerpt is no longer verbatim here, as on a clone. The untracked-citation warning is
+    absent: its `git add` would undo the deliberate deletion."""
     gkb.write("vendor/spec.txt", "Line one.\n")
     put(gkb, capsys, "F-0001", "motor", CLAIM_A,
         body="<!-- verbatim: vendor/spec.txt:1 -->\n> Line one.")
@@ -249,7 +252,7 @@ def test_a_staged_verbatim_source_deletion_is_read_from_the_index(gkb, capsys):
     code, out = validate_commit(gkb, capsys)
     assert code == 1
     assert "verbatim source vendor/spec.txt does not exist" in out
-    assert "is not tracked by git" in out  # the working tree still holds it, so the citation warning names it
+    assert "is not tracked by git" not in out
 
 
 def test_git_commit_a_s_temporary_index_is_the_view(gkb, capsys, monkeypatch, tmp_path):

@@ -23,7 +23,6 @@ SYMLINK_MODE = "120000"   # a symlink: the blob holds the link target's text, no
 GITLINK_MODE = "160000"   # a gitlink: a commit of another repository, not a file of this one
 MODE_RE = re.compile(r"[0-7]{6}")
 DRIVE_RE = re.compile(r"^[A-Za-z]:")
-_MISSING = object()       # a path git holds in neither the index nor HEAD: the working file is read
 
 
 class CommitViewError(ApprovalError):
@@ -174,6 +173,7 @@ class IndexTree:
     oids: dict[str, str]                      # the blob paths' object IDs (a gitlink has none)
     head_paths: frozenset[str] = frozenset()  # every path HEAD's tree holds (empty without a commit)
     _folded: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
+    _paths_folded: set[str] | None = field(default=None, repr=False, compare=False)
     _head_folded: set[str] | None = field(default=None, repr=False, compare=False)
     _bytes: dict[str, bytes | None] = field(default_factory=dict, repr=False, compare=False)
 
@@ -191,21 +191,33 @@ class IndexTree:
             self._folded = {self._fold(path): path for path in self.oids}
         return self._folded.get(self._fold(key))
 
+    def _folded_paths(self) -> set[str]:
+        """The index's paths, case-folded once, for holds()."""
+        if self._paths_folded is None:
+            self._paths_folded = {self._fold(path) for path in self.paths}
+        return self._paths_folded
+
+    def _folded_head(self) -> set[str]:
+        """HEAD's paths, case-folded once, for in_head() and holds_head()."""
+        if self._head_folded is None:
+            self._head_folded = {self._fold(path) for path in self.head_paths}
+        return self._head_folded
+
     def in_head(self, key: str) -> bool:
         """Whether the last commit's tree holds the path itself."""
         if key in self.head_paths:
             return True
-        if self._head_folded is None:
-            self._head_folded = {self._fold(path) for path in self.head_paths}
-        return self._fold(key) in self._head_folded
+        return self._fold(key) in self._folded_head()
 
     def holds(self, rel: str) -> bool:
-        """Whether the index holds the file `rel`, or a file under the folder `rel`."""
-        return _names_file(self.paths, rel)
+        """Whether the index holds the file `rel`, or a file under the folder `rel`; case-folded on
+        Windows, as `path` and `in_head` fold, so a citation spelled in another case names it."""
+        return _names_file(self._folded_paths(), self._fold(rel))
 
     def holds_head(self, rel: str) -> bool:
-        """Whether HEAD's tree holds the file `rel`, or a file under the folder `rel`."""
-        return _names_file(self.head_paths, rel)
+        """Whether HEAD's tree holds the file `rel`, or a file under the folder `rel`; case-folded on
+        Windows, as `holds`."""
+        return _names_file(self._folded_head(), self._fold(rel))
 
     def blob(self, path: str) -> bytes | None:
         """The blob's bytes, read from git once per path; None when git has no blob there."""
@@ -221,7 +233,8 @@ class IndexTree:
 
 
 def _names_file(paths, rel: str) -> bool:
-    """Whether `paths` holds `rel` itself, or a path under the folder `rel`."""
+    """Whether `paths` holds `rel` itself, or a path under the folder `rel` (both as given; IndexTree.holds
+    and holds_head fold them first)."""
     prefix = rel.rstrip("/") + "/"
     return rel in paths or any(path.startswith(prefix) for path in paths)
 

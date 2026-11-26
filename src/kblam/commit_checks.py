@@ -223,7 +223,9 @@ def _untracked_citations(cfg: Config, view: KBView) -> list[str]:
     here but that git does not track, so that `git ls-files -- <path>` would print nothing: the finding
     passes the rule here and fails it on every clone. One `git ls-files` lists the tracked files under the
     cited paths' top folders. A path inside a nested Git repository under an evidence root is not warned
-    about: that repository holds it, not this one (_in_nested_repository)."""
+    about: that repository holds it, not this one (_in_nested_repository). A path the commit drops (a staged
+    deletion whose working copy remains) is not warned about either: K2 or K10 already fails on it in the
+    commit's view, and the warning's `git add` would undo the deletion."""
     cited: dict[str, tuple[list[str], set[str]]] = {}  # path -> (IDs of the findings citing it, rule codes)
     for f in view.findings:
         if not isinstance(f.meta, dict):
@@ -233,8 +235,8 @@ def _untracked_citations(cfg: Config, view: KBView) -> list[str]:
         refs += [(m.group("path").strip(), "K10") for m in map(VERBATIM_RE.match, f.body_lines) if m]
         for raw, rule in refs:
             rel = _relative(raw)
-            if rel is None or not (cfg.repo_root / rel).exists():
-                continue  # K2 or K10 fails here already
+            if rel is None or not (cfg.repo_root / rel).exists() or (view.from_index and not view.has_path(rel)):
+                continue  # K2 or K10 fails here already, or the commit drops the path (a staged deletion)
             ids, rules = cited.setdefault(rel, ([], set()))
             if f.file_id not in ids:
                 ids.append(f.file_id)

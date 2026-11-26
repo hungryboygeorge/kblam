@@ -220,3 +220,23 @@ def test_an_unmerged_path_is_refused(gkb):
     assert "F-0001-motor.md is staged unmerged" in str(exc.value)
     assert "git add findings/calibration/F-0001-motor.md" in str(exc.value)
 
+
+def test_index_membership_folds_case_where_the_filesystem_does(gkb):
+    """Windows folds case: a citation in another case still names the index's or HEAD's path, so a staged
+    deletion is not excused by the disk remnant it leaves (IndexTree.holds and holds_head)."""
+    if os.path.normcase("A") == "A":
+        pytest.skip("this filesystem is case-sensitive; there is no fold to test")
+    gkb.add("F-0001", "motor", CLAIM)
+    commit(gkb, "F-0001")
+    view = load_commit_view(gkb.cfg)
+    assert view.index.holds("FINDINGS/Calibration/f-0001-MOTOR.md")
+    assert view.index.holds("FINDINGS/Calibration")                     # the folder prefix folds too
+    assert view.index.holds_head("findings/CALIBRATION/F-0001-MOTOR.md")
+    assert view.has_path("FINDINGS/Calibration/f-0001-MOTOR.md")
+
+    git(gkb, "rm", "-q", "--cached", "findings/calibration/F-0001-motor.md")
+    view = load_commit_view(gkb.cfg)
+    assert (gkb.root / "findings/calibration/F-0001-motor.md").is_file()
+    assert not view.index.holds("FINDINGS/Calibration")
+    assert view.index.holds_head("FINDINGS/Calibration")
+    assert not view.has_path("FINDINGS/Calibration/f-0001-MOTOR.md")    # HEAD holds it: the commit drops it

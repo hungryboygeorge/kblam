@@ -679,7 +679,8 @@ def test_a_record_another_agent_has_not_staged_is_not_missing_from_the_commit(gk
 
 def test_a_record_the_commit_drops_is_still_a_missing_record(gkb):
     """The commit holds the record in HEAD and the index no longer does: a staged deletion keeps K13's
-    error, whatever the working tree still has."""
+    error, even though the working tree still holds the record's file (a remnant `_uncommitted_on_disk`
+    must not excuse: HEAD holds the path, so the commit drops it)."""
     from kblam import registry
     from kblam.view import load_commit_view
 
@@ -687,7 +688,8 @@ def test_a_record_the_commit_drops_is_still_a_missing_record(gkb):
     gkb.write(record, record_text("source-challenge"))
     commit(gkb, "a record")
     registry.write_ids(gkb.cfg, {"source-challenge-0001"})
-    git(gkb, "rm", "-q", record)
+    git(gkb, "rm", "-q", "--cached", record)
+    assert (gkb.root / record).is_file()   # the disk copy is present: only HEAD and the index decide
     view = load_commit_view(gkb.cfg)
     issues = k13(view, SourceReader(gkb.cfg, view))
     missing = [i for i in issues if "is missing from research-review/" in i.message]
