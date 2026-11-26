@@ -1301,6 +1301,10 @@ def test_a_claim_edit_on_a_pair_resolved_distinct_puts_and_leaves_an_open_review
         f"kblam put:   F-0002 claim then: \"{N}\"",
         f"kblam put:   F-0002 claim now: \"{N2}\""]  # F-0001's claim and scope did not change
     assert not any(line.startswith("kblam put: rejected ") for line in out)  # the demoted pair refused nothing
+    logged = last_check_log(jkb)  # checks.jsonl records the effective mode: review, not reject
+    assert logged["command"] == "put"
+    demoted, = [v for v in logged["verdicts"] if v["verdict"] == "cannot_both_be_true"]
+    assert (demoted["mode"], demoted["existing_id"]) == ("review", "F-0001")
 
     assert run(jkb, "validate") == 1
     assert item.id in capsys.readouterr().out  # the open review item is what fails
@@ -1343,6 +1347,29 @@ def test_a_revision_verdict_is_not_demoted_by_an_earlier_distinct_resolution(jkb
     item, = [i for i in load_items(jkb.cfg) if i.open]
     assert (item.kind, item.verdict, item.existing_id) == ("rejected", "revision", None)
     assert open_ids(jkb) == [item.id]
+
+
+def test_a_quantity_conflict_is_not_demoted_by_an_earlier_distinct_resolution(jkb, capsys):
+    """F5 demotes only `same_fact` and `cannot_both_be_true`: a quantity_conflict is code's finding and no
+    resolution covers it (§6.3), so an earlier distinct pair leaves the put refused and opens no item."""
+    jkb.add("F-0001", "motor", E1, extra=quantity("curve ratio", 1.0017))
+    jkb.fake.relations[(E1, N)] = ("restates_and_extends", 0.60, 0.70)
+    assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", N))) == 0
+    item_id, = open_ids(jkb)
+    assert run(jkb, "resolve", item_id, "--distinct", RESOLVED_REASON) == 0
+    capsys.readouterr()
+
+    staged = rewrite_claim(jkb, "F-0002", N, N2)
+    text = staged.read_text(encoding="utf-8")
+    staged.write_text(text.replace("verified: 2026-09-22\n",
+                                   "verified: 2026-09-22\n" + quantity("curve ratio", 1.0020)),
+                      encoding="utf-8", newline="\n")
+    assert run(jkb, "put", str(staged)) == 4
+    assert "reject quantity_conflict F-0002 vs F-0001" in capsys.readouterr().out
+    assert [(i.kind, i.status) for i in load_items(jkb.cfg) if i.open] == []  # no review item was opened
+    conflict, = [v for v in last_check_log(jkb)["verdicts"] if v["verdict"] == "quantity_conflict"]
+    assert conflict["mode"] == "reject"  # not demoted, whatever the pair's earlier resolution
+    assert N in (jkb.findings / "calibration" / "F-0002-drift.md").read_text(encoding="utf-8")  # unchanged
 
 
 @needs_git

@@ -147,8 +147,9 @@ Research behind this design (the sources are listed under "About this document")
 - **P4. Enforcement is mechanical.** Every rule that matters is checked by code on the files, at a
   point the agent cannot skip. Prose instructions describe the system; they do not enforce it.
 - **P5. Nothing agents read is maintained by hand.** Indexes and catalogs are generated.
-- **P6. One fact, one place.** A finding that restates another is rejected; the agent edits the
-  existing one.
+- **P6. One fact, one place.** A finding that restates another is rejected, unless the pair was
+  already resolved distinct, in which case the put installs it with an open review item (§6.4); the
+  agent edits the existing one.
 - **P7. Doubt about evidence is recorded as data about evidence, not as a finding** (§5.2). A
   challenge to one assertion in one version of a source, or a pending replication of a finding,
   lives in `research-review/`, outside `findings/`. Neither edits the source, neither changes a
@@ -1392,8 +1393,9 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
 | `low_confidence` | no verdict fires on the pair and confidence < 0.3 | **review** | "the decision model could not place this against F-0102 (winner …, confidence …); read both" |
 | otherwise | | accept | |
 
-- **Reject:** `put` refuses and `findings/` is unchanged. It reports every verdict that fired,
-  review ones included, so the author fixes everything in one pass.
+- **Reject:** A verdict left in reject mode makes `put` refuse, and `findings/` is unchanged. It
+  reports every verdict that fired, review ones included, so the author fixes everything in one
+  pass.
 - **Reject on a pair resolved distinct before (M6.12).** When a `same_fact` or
   `cannot_both_be_true` verdict fires on an ID pair with an earlier `distinct` resolution at any
   state hash (Resolutions, below), `put` demotes it from reject to review: it installs the finding
@@ -1621,7 +1623,7 @@ prints the kblam version and, for an install that records the commit it was buil
 |---|---|
 | `kblam new <topic> "<title>"` | allocate the next ID (below), write a skeleton to `.kblam/staging/F-NNNN-<slug>.md`, print the path |
 | `kblam edit <id>` | copy an existing finding to staging for rewriting in place (P1), record its edit base (below) and print the path; refused while a copy of that ID is staged |
-| `kblam put <file>` | **the only way into `findings/` and the review root**; a `source-challenge-`/`claim-task-`/`checked-use-` file is a record put (§5.2.5). For a finding: validate the KB as it would be after the move + Jev check + move into place + regenerate the index and `tree.hash` (below). A staged file with an existing ID replaces that finding in place (the old file is removed if the slug or topic changed). Any refusal leaves `findings/` unchanged; an I/O failure part-way through is reported by the journal (§5.2.6). A `same_fact` or `cannot_both_be_true` reject on a pair resolved `distinct` before installs the finding with an open review item instead (§6.4). A refusal that recorded item(s) adds "The recorded item(s) are listed by kblam items." to its last line, before the skill pointer. |
+| `kblam put <file>` | **the only way into `findings/` and the review root**; a `source-challenge-`/`claim-task-`/`checked-use-` file is a record put (§5.2.5). For a finding: validate the KB as it would be after the move + Jev check + move into place + regenerate the index and `tree.hash` (below). A staged file with an existing ID replaces that finding in place (the old file is removed if the slug or topic changed). Any refusal leaves `findings/` unchanged; an I/O failure part-way through is reported by the journal (§5.2.6). A `same_fact` or `cannot_both_be_true` reject on a pair already resolved `distinct` at another state hash installs the finding with an open review item instead (§6.4). A refusal that recorded item(s) adds "The recorded item(s) are listed by kblam items." to its last line, before the skill pointer. |
 | `kblam validate` | all deterministic rules (§5, K13–K15 included) plus open review and unchecked items (an open review item fails, including one a demoted reject leaves, §6.4; open rejected items do not count); prints warnings and pending claim tasks without failing; no network; non-zero exit on failure. Its failure line counts the errors and names the root that holds them: "N error(s) in findings/", "in research-review/", or "in findings/ and research-review/" |
 | `kblam validate --record` | check (as `kblam check` with no IDs, so this form may ask Jev) the findings not yet checked at their current fingerprint, then, on a clean result, write `tree.hash` for the current tree: the explicit way to accept a legitimate out-of-band change such as `git pull` or `git checkout`. With no `tree.hash` yet, as on a fresh clone, it asks Jev nothing: it runs the full deterministic validation, records a clean tree, marks every finding as accepted from the repository and creates the registry from any review records present (§8 item 3). `--forget-missing` also drops review record IDs whose records are gone from the registry, printing each (§5.2.6). |
 | `kblam validate --commit` | as `kblam validate`, for the commit being made, with the checks of §8 item 4; what the pre-commit hook runs |
@@ -1722,8 +1724,9 @@ rebinds it; kblam put prints the kblam review rebind command for it."
 - **The removal runs before the put.** A put of F-0012 that states F-0020's fact is refused while
   F-0020 is installed: K9 or Jev's `same_fact` sees two installed findings stating one fact. A
   `same_fact` on a pair already resolved `distinct` at another state opens a review item instead
-  (§6.4), so the refusal is the common path; K9, when it fires, still refuses. So the sequence edits
-  a staged copy to add what F-0012 lacks, removes F-0020, and only then puts the copy.
+  (§6.4); a pair never resolved `distinct` is still refused, and K9, when it fires, refuses too. So
+  the sequence edits a staged copy to add what F-0012 lacks, removes F-0020, and only then puts the
+  copy.
 - **When F-0020 gives a quantity F-0012 lacks**, `kblam rm F-0020 --merged-into F-0012` refuses: a
   quantity of the finding being removed is missing from the target. The refusal names this route
   first, so the author checks it before choosing: add only that quantity to the copy, leaving
@@ -3659,12 +3662,12 @@ exemption included)
 - **The merge removes the other finding before the put (lead, 2026-10-06).** A put of the surviving
   finding that states the removed finding's fact is refused while that finding is installed (K9 or
   Jev's `same_fact`); a `same_fact` on a pair already resolved `distinct` at another state opens a
-  review item instead (§6.4), so this refusal is the common path. The refusal says to work in one
-  staged copy of the survivor, add what the target states that the survivor does not yet, run
-  `kblam rm <target> --merged-into <survivor>`, then put the copy. Where the removed finding gives a
-  quantity the survivor lacks, `rm` refuses it, so that route is named first: put the copy with the
-  quantity added and the survivor's claim left as it is, edit the survivor again, add what the target
-  states, remove the target, and put (§7).
+  review item instead (§6.4), but a pair never resolved `distinct` is still refused. The refusal
+  says to work in one staged copy of the survivor, add what the target states that the survivor
+  does not yet, run `kblam rm <target> --merged-into <survivor>`, then put the copy. Where the
+  removed finding gives a quantity the survivor lacks, `rm` refuses it, so that route is named
+  first: put the copy with the quantity added and the survivor's claim left as it is, edit the
+  survivor again, add what the target states, remove the target, and put (§7).
   The refusal for a linked finding names the same order (direction: user, 2026-10-05; order: lead,
   2026-10-06).
 - **kblam is run by agents (user, 2026-10-06).** The adjudicator and the record reviewers are
