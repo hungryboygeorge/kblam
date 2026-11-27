@@ -403,6 +403,13 @@ def reading_block() -> str:
     return init._asset(init.OPENCODE_READING_ASSET).decode("utf-8")
 
 
+def test_opencode_reading_block_names_opencode():
+    text = reading_block()
+    assert "This block is the reading rule OpenCode loads" in text
+    assert "for Claude Code" not in text
+    assert "full reading rule for Claude Code" not in text
+
+
 def test_opencode_option_writes_the_plugin_skill_and_reading_block(repo, capsys, no_hook_check):
     code, out, err = kblam_init(capsys, "--opencode")
     assert (code, err) == (0, ""), out + err
