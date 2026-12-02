@@ -88,6 +88,7 @@ QUANTITY_CONFLICT = "quantity_conflict"
 LOW_CONFIDENCE = "low_confidence"
 RELATION_VERDICTS = (SAME_FACT, CONFLICT, RESTATES)  # relation options a threshold can make fire
 MODES = ("reject", "review")
+BATCH_SIZE = 500  # answers per progress line in `kblam audit`
 
 # §6.1 similarity: BM25 over each finding's title and claim paragraph.
 BM25_K1 = 1.2
@@ -195,7 +196,7 @@ def parse_policy(thresholds: dict) -> Policy:
     if policy.enabled:
         if not isinstance(served, str) or not served:
             raise ConfigError(f"{CONFIG_NAME}: [jev.thresholds] served_model must name the served model "
-                              f"the thresholds were calibrated on, e.g. \"liquid/d1.2-ultra-20261116\"")
+                              f"the thresholds were calibrated on, e.g. \"liquid/d1.3-ultra-20261130\"")
         if "prompt_id" in thresholds:  # the combined id stands for both questions
             if not isinstance(prompt, str) or not prompt:
                 raise ConfigError(f"{CONFIG_NAME}: [jev.thresholds] prompt_id must be the id of the prompt these "
@@ -684,10 +685,13 @@ class Checker:
 
     # --- asking ---------------------------------------------------------------------------------
 
-    def _ask(self, relation_pairs: list[tuple[Side, Side]], revisions: list[Side]) -> None:
+    def _ask(self, relation_pairs: list[tuple[Side, Side]], revisions: list[Side], *, progress=None) -> None:
         """Ask every question this checker has no answer to yet, once per state: sides that Jev sees
         alike share an answer (§6.5). A failed question keeps its JevUnavailable, so put does not retry
-        it under the lock; `check --pending` retries it."""
+        it under the lock; `check --pending` retries it.
+
+        `progress(phase, done, total)`, when given, is called before a phase and after each batch of
+        BATCH_SIZE answers; `audit` uses it for its progress line."""
         pairs: dict[tuple, tuple[Side, Side]] = {}
         for e, n in relation_pairs:
             key = _relation_key(e.state_hash, n.state_hash)
@@ -702,11 +706,29 @@ class Checker:
             return
         client = self.client()
         if pairs:
-            for key, got in zip(pairs, client.ask_relations(list(pairs.values()), workers=self.settings.workers)):
-                self._answers[key] = got
+            items = list(pairs.items())
+            if progress:
+                progress("relation", 0, len(items))
+            for start in range(0, len(items), BATCH_SIZE):
+                batch = items[start:start + BATCH_SIZE]
+                for key, got in zip((key for key, _ in batch),
+                                    client.ask_relations([pair for _, pair in batch],
+                                                         workers=self.settings.workers)):
+                    self._answers[key] = got
+                if progress:
+                    progress("relation", min(start + BATCH_SIZE, len(items)), len(items))
         if sides:
-            for key, got in zip(sides, client.ask_revisions(list(sides.values()), workers=self.settings.workers)):
-                self._answers[key] = got
+            items = list(sides.items())
+            if progress:
+                progress("revision", 0, len(items))
+            for start in range(0, len(items), BATCH_SIZE):
+                batch = items[start:start + BATCH_SIZE]
+                for key, got in zip((key for key, _ in batch),
+                                    client.ask_revisions([side for _, side in batch],
+                                                         workers=self.settings.workers)):
+                    self._answers[key] = got
+                if progress:
+                    progress("revision", min(start + BATCH_SIZE, len(items)), len(items))
 
     def _questions(self, finding: Finding, selection: Selection) -> tuple[list[tuple[Side, Side]], list[Side]]:
         new = self._side(finding)
@@ -953,7 +975,7 @@ class Checker:
         self._log(result, selection)
         return result
 
-    def audit(self, view: KBView) -> list[CheckResult]:
+    def audit(self, view: KBView, *, progress=None) -> list[CheckResult]:
         """`kblam audit`: ask every candidate pair and revision question that has no cache entry for the
         current state hashes, model and question's prompt id (§6.5), and decide on those. A pair counts
         as asked when either direction is cached; a new pair is asked with the higher ID as `new`."""
@@ -986,7 +1008,7 @@ class Checker:
         by_id = {f.file_id: f for f in findings}
         targets = sorted(set(by_new) | {f.file_id for f in revisions}, key=id_number)
         relation_pairs = [(self._side(e), self._side(by_id[n])) for n in targets for e in by_new.get(n, [])]
-        self._ask(relation_pairs, [self._side(f) for f in revisions])
+        self._ask(relation_pairs, [self._side(f) for f in revisions], progress=progress)
 
         results = []
         revision_ids = {f.file_id for f in revisions}

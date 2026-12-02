@@ -29,7 +29,7 @@ from test_rm_renumber import commit_all, git, needs_git, no_outer_git  # noqa: F
 # The fixtures' prompt is the template's default (PROMPT_TOML), so its thresholds carry that id.
 THRESHOLDS = """
 [jev.thresholds]
-served_model = "liquid/d1.2-ultra-20261116"
+served_model = "liquid/d1.3-ultra-20261130"
 prompt_id = "PROMPT_ID"
 same_fact            = { p = 0.67, confidence = 0.59, mode = "reject" }
 cannot_both_be_true  = { p = 0.59, confidence = 0.49, mode = "reject" }
@@ -278,7 +278,7 @@ def test_model_or_prompt_mismatch_turns_rejects_into_review(jkb, capsys, change)
     jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
     assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", N))) == 0
     out = capsys.readouterr().out
-    assert "WARNING: the [jev.thresholds] in kblam.toml were calibrated on liquid/d1.2-ultra-20261116" in out
+    assert "WARNING: the [jev.thresholds] in kblam.toml were calibrated on liquid/d1.3-ultra-20261130" in out
     assert "No Jev verdict of this check rejects" in out and "Re-calibrate (SPEC §10)" in out
     if change == "prompt":  # the warning names both ids: what the check used, and what it recorded
         assert f"prompt {DEFAULT_PROMPT_ID} (thresholds: 0123456789ab)" in out
@@ -896,11 +896,15 @@ def test_audit_asks_only_uncached_pairs(jkb, capsys):
     jkb.add("F-0002", "drift", N)
     jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
     assert run(jkb, "audit") == 1  # a reject verdict on findings already in the tree is a review item
-    assert "review R-" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "review R-" in captured.out
+    assert "kblam audit: relation 1/1" in captured.err and "kblam audit: revision 2/2" in captured.err
     assert jkb.fake.relation_pairs() == [(E1, N)] and sorted(jkb.fake.revision_claims()) == sorted([E1, N])
     count = len(jkb.fake.requests)
     assert run(jkb, "audit") == 0
-    assert "every candidate pair and revision question has a cached answer" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "every candidate pair and revision question has a cached answer" in captured.out
+    assert captured.err == ""  # nothing is asked, so there is no progress to report
     assert len(jkb.fake.requests) == count
 
 

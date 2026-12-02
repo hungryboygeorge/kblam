@@ -648,8 +648,8 @@ def test_an_older_rejected_items_refusal_survives_a_model_upgrade(jkb, capsys, m
     # the upgrade: the served model moves, so the pair cache's key does and the same states get a new answer
     text = (jkb.root / "kblam.toml").read_text(encoding="utf-8")
     (jkb.root / "kblam.toml").write_text(
-        text.replace("liquid/d1.2-ultra-20261116", "liquid/d1.2-ultra-20261201"), encoding="utf-8")
-    jkb.fake.served = "liquid/d1.2-ultra-20261201"
+        text.replace("liquid/d1.3-ultra-20261130", "liquid/d1.3-ultra-20261201"), encoding="utf-8")
+    jkb.fake.served = "liquid/d1.3-ultra-20261201"
     jkb.fake.relations[(E1, N)] = ("cannot_both_be_true", 0.93, 0.91)
 
     shown = staged.relative_to(jkb.root).as_posix()

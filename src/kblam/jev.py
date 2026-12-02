@@ -44,8 +44,8 @@ LOG_NAME = "calls.jsonl"
 
 DEFAULT_JEV = {
     "endpoint": "https://openrouter.ai/api/v1/systemone",
-    "model": "liquid/d1.2-ultra",
-    "expected_served_model": "liquid/d1.2-ultra-20261116",
+    "model": "liquid/d1.3-ultra",
+    "expected_served_model": "liquid/d1.3-ultra-20261130",
     "key_env": "OPENROUTER_API_KEY",
     "key_file": "~/kblam/jev!.txt",  # ~ is the user's home directory (SPEC §9)
     "max_candidates": 30,

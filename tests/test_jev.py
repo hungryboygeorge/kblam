@@ -19,13 +19,13 @@ from kblam.jev import JevClient, JevUnavailable, PairCache, Side, cost_summary
 from conftest import DEFAULT_PROMPT_ID, KBLAM_TOML, NO_EMBEDDINGS, PROMPT_TOML, TEMPLATE_TOML
 
 KEY = "sk-or-v1-TESTKEY0123456789abcdef"
-SERVED = "liquid/d1.2-ultra-20261116"
+SERVED = "liquid/d1.3-ultra-20261130"
 # The rest of the fixtures' [jev] section: NO_EMBEDDINGS (conftest) opens that table and sets
 # embedding_model, so these keys are appended inside it rather than repeating the [jev] header.
 JEV_TOML = """
 endpoint = "https://openrouter.ai/api/v1/systemone"
-model = "liquid/d1.2-ultra"
-expected_served_model = "liquid/d1.2-ultra-20261116"
+model = "liquid/d1.3-ultra"
+expected_served_model = "liquid/d1.3-ultra-20261130"
 key_env = "OPENROUTER_API_KEY"
 """
 
@@ -256,7 +256,7 @@ def test_relation_request_shape(jkb):
     (request, body), = fake.requests
     assert str(request.url) == "https://openrouter.ai/api/v1/systemone"
     assert request.headers["authorization"] == f"Bearer {KEY}"
-    assert body["model"] == "liquid/d1.2-ultra"
+    assert body["model"] == "liquid/d1.3-ultra"
     assert body["state"] == {"existing": {"claim": E.claim, "scope": ["MX-200"]},
                              "new": {"claim": N.claim, "scope": ["MX-200"]}}
     question = body["questions"]["relation"]
@@ -348,8 +348,8 @@ def test_cache_invalidation(jkb, monkeypatch):
         c.ask_relation(E, N)
     assert len(fake.requests) == 4
 
-    jkb.write("kblam.toml", toml.replace("liquid/d1.2-ultra-20261116", "liquid/d1.2-20261116"))
-    fake.served = "liquid/d1.2-20261116"
+    jkb.write("kblam.toml", toml.replace("liquid/d1.3-ultra-20261130", "liquid/d1.3-20261130"))
+    fake.served = "liquid/d1.3-20261130"
     with client(jkb, fake) as c:
         c.ask_relation(E, N)
     assert len(fake.requests) == 5

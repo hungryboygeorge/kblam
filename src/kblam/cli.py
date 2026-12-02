@@ -652,7 +652,10 @@ def _cmd_check(cfg, args) -> int:
 
 
 def _cmd_audit(cfg, args) -> int:
-    recorded = audit(cfg, client_factory=JevClient)
+    def progress(phase: str, done: int, total: int) -> None:
+        print(f"kblam audit: {phase} {done}/{total}", file=sys.stderr, flush=True)
+
+    recorded = audit(cfg, client_factory=JevClient, progress=progress)
     if not recorded:
         print("kblam audit: every candidate pair and revision question has a cached answer")
     return EXIT_INVALID if _print_checks(cfg, "audit", recorded) else EXIT_OK

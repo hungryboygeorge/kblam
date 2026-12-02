@@ -473,12 +473,13 @@ def check_pending(cfg: Config, *, client_factory=None) -> list[Recorded]:
         return record(cfg, load_view(cfg), results, reject_as_review=True)
 
 
-def audit(cfg: Config, *, client_factory=None) -> list[Recorded]:
+def audit(cfg: Config, *, client_factory=None, progress=None) -> list[Recorded]:
     """`kblam audit`: ask the candidate pairs with no cache entry for the current state hashes, model
-    and each question's prompt id (§6.5), and record what fires."""
+    and each question's prompt id (§6.5), and record what fires. `progress(phase, done, total)`
+    reports the asking."""
     view = load_view(cfg)
     with Checker(cfg, client_factory) as checker:
-        results = checker.audit(view)
+        results = checker.audit(view, progress=progress)
     with locked(cfg, "audit", mutating=False):
         return record(cfg, load_view(cfg), results, reject_as_review=True)
 

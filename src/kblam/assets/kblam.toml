@@ -59,8 +59,8 @@ recheck_person_approval = false
 # The [jev] section and its thresholds belong to the model, not the project: keep them as written.
 [jev]
 endpoint = "https://openrouter.ai/api/v1/systemone"
-model = "liquid/d1.2-ultra"
-expected_served_model = "liquid/d1.2-ultra-20261116"
+model = "liquid/d1.3-ultra"
+expected_served_model = "liquid/d1.3-ultra-20261130"
 max_candidates = 30
 topic_bonus = 0.2              # same-topic similarity bonus, as a fraction of the top score (SPEC §6.1)
 link_bonus = 0.15              # §6.1: shared anchor or evidence bonus, as a fraction of the top score
@@ -74,13 +74,13 @@ workers = 6                    # parallel pair requests
 # thresholds below record the ids of the wording they were calibrated on (kblam prompt-id prints them).
 
 [jev.thresholds]      # calibrated on this default prompt (SPEC §10.8); a verdict with no entry is disabled
-served_model = "liquid/d1.2-ultra-20261116"
+served_model = "liquid/d1.3-ultra-20261130"
 relation_prompt_id = "6d79e4e0e409"   # the id of each question's wording (SPEC §6.2; kblam prompt-id prints them)
 revision_prompt_id = "d9a34c823fe3"
-same_fact            = { p = 0.56, confidence = 0.45, mode = "reject" }
-cannot_both_be_true  = { p = 0.46, confidence = 0.33, mode = "reject" }
-restates_and_extends = { p = 0.50, confidence = 0.37, mode = "review" }
-revision             = { noul = 0.92, mode = "reject" }
+same_fact            = { p = 0.73, confidence = 0.66, mode = "reject" }
+cannot_both_be_true  = { p = 0.47, confidence = 0.34, mode = "reject" }
+restates_and_extends = { p = 0.31, confidence = 0.14, mode = "review" }
+revision             = { noul = 0.85, mode = "reject" }
 low_confidence_review = 0.3
 
 # The Jev questions (SPEC §6.2). The wording lives here, so a project can adapt it; the option
