@@ -10,7 +10,7 @@ it is intended to fix the problem of research agents producing "findings" files 
 
 no attempts instructing agents in better organization seems to help as the problems are fundamental to how agents work. i got tired of this while attempting to coordinate a large hardware RE project and had clod serve me some slop.
 
-kblam is designed to eliminate this gradual accumulation of organizational debt by enforcing structure. agents are disallowed from storing facts that override or duplicate other facts via a combination of heuristics, BM25 or (if available via Ollama) embedding-based semantic comparison, and claim pair analysis performed quickly and cheaply by TypeSafe AI's decision model Jev (served via Openrouter).
+kblam is designed to eliminate this gradual accumulation of organizational debt by enforcing structure. agents are disallowed from storing facts that override or duplicate other facts via a combination of heuristics, BM25 or (if available via Ollama) embedding-based semantic comparison, and claim pair analysis performed quickly and cheaply by Liquid AI's decision model d1.3-ultra (served via Openrouter).
 
 ## how it works
 
@@ -18,7 +18,7 @@ each finding is a Markdown file with YAML frontmatter, which stores one claim (a
 
 indexing is automatic; a markdown index is kept up-to-date in the root of the `findings/` directory. findings are written to a specified markdown file and stored with `kblam put`, which validates both the finding and the knowledge base as it would be after the write, and rejects the write if the new finding fails, or if it breaks another one. heuristics check for incorrectly formatted frontmatter, the existence of cited evidence, dependencies pointing to findings that were rewritten since last checked, language indicating revision or supercession that agents tend to use, length limits, near-duplicate claims, stray files, that quoted (and marked) excerpts actually appear verbatim in cited sources, and rules for claims that retired documents report. several agents can write at once; `put` takes a lock and refuses to overwrite findings that changed since the agent staged an edit.
 
-once it passes the heuristic, the new finding is compared with the most semantically similar existing findings. these are located with an embedding model of the user's choice served by ollama, or by BM25 as a fallback. these comparisons are then sent to Jev, which provides probabilities and confidence on whether the claim restates, extends, or contradicts each older findings, and whether it reads as a correction of an earlier finding. numeric quantities are compared with code, as Jev isn't great at that. confident duplicate and contradictions, corrections, or numerical conflicts trigger a refusal, along with instructions on what the agent should be editing instead. weaker signals open review items, which an orchestrator or dediated librarian agent can resolve. (kblam includes a definition for a librarian subagent. i've been running the librarian with deepseek v4.1 flash using bman654's [clodex](https://github.com/bman654/clodex) and opencode go.)
+once it passes the heuristic, the new finding is compared with the most semantically similar existing findings. these are located with an embedding model of the user's choice served by ollama, or by BM25 as a fallback. these comparisons are then sent to the decision model, which provides probabilities and confidence on whether the claim restates, extends, or contradicts each older findings, and whether it reads as a correction of an earlier finding. numeric quantities are compared with code, as it isn't great at that. confident duplicate and contradictions, corrections, or numerical conflicts trigger a refusal, along with instructions on what the agent should be editing instead. weaker signals open review items, which an orchestrator or dediated librarian agent can resolve. (kblam includes a definition for a librarian subagent. i've been running the librarian with deepseek v4.1 flash using bman654's [clodex](https://github.com/bman654/clodex) and opencode go.)
 
 ### docs and license
 
@@ -40,7 +40,7 @@ anyway here's how this tool for robots works.
 
 ### requirements
 
-kblam needs python 3.11 or newer and [uv](https://docs.astral.sh/uv/). the Jev check needs an
+kblam needs python 3.11 or newer and [uv](https://docs.astral.sh/uv/). the decider check needs an
 OpenRouter API key with credit. i estimate a write with 30 candidates costs about $0.001
 on one-sentence claims, and more on longer ones; `kblam cost` reports the actual cost.
 candidate selection checks for ollama at `http://127.0.0.1:11434` and if it finds it, embeds findings with `embeddinggemma:300m` (i tested; this one seems to work ideally for our case). if ollama isn't present, it falls back to BM25. the Claude Code hooks run with Bash or Powershell. my kblam installation has mostly been tested on Windows with Git bash and Powershell, but it has also been tested on Linux. mac testing and more configurability for the model (including embeddings via openrouter) soon. you may need to `ollama pull embeddinggemma:300m` manually upon setup for now.
@@ -53,10 +53,10 @@ uv tool install git+https://github.com/hungryboygeorge/kblam # installs on your 
 
 your OpenRouter key goes in `~/kblam/jev!.txt` (configurable), or in `OPENROUTER_API_KEY` instead. you'll need to quote the filename if you refer to the file in bash because i am perfectly willing to kneecap myself for a joke.
 
-A machine that keeps the key elsewhere, calls Jev through an endpoint other than OpenRouter's, or
-uses an ollama on another host says so in its own 
+A machine that keeps the key elsewhere, calls the decider through an endpoint other than OpenRouter's,
+or uses an ollama on another host says so in its own
 
-`~/kblam/config.toml` contains a `[jev]` table holding any
+`~/kblam/config.toml` contains a `[decider]` table holding any
 of `key_env`, `key_file`, `endpoint` and `ollama_url`. these cannot be set in a project's local
 `kblam.toml`; this hopefully helps prevent security issues.
 
@@ -81,7 +81,7 @@ it also installs Claude Code and Git hooks, and other harness stuff:
   
 it'll tell you what it did to each file. it won't overwrite `kblam.toml` or another pre-commit hook; it wraps up by testing the hooks. a git clone then carries the setup (minus the pre-commit hook, which lives in `.git/`).
 
-right now a git clone starts without kblam's state, which lives in `.kblam`. a new clone (on a machine with kblam already installed) needs you to run `kblam init`, which installs the Git hook and leaves committed files alone. you then need to run `kblam validate --record` to accept the cloned knowledge base. this accepts the findings as they were committed, without asking Jev. (`kblam audit` asks Jev if you want that.)
+right now a git clone starts without kblam's state, which lives in `.kblam`. a new clone (on a machine with kblam already installed) needs you to run `kblam init`, which installs the Git hook and leaves committed files alone. you then need to run `kblam validate --record` to accept the cloned knowledge base. this accepts the findings as they were committed, without asking the decider. (`kblam audit` asks it if you want that.)
 
 ### how a robot writes a finding
 clod wrote everything after this. i'm tired.
