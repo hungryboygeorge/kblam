@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 from kblam import decisions, k14, k15, matching, records, resolutions, review, writes
 from kblam.check import Checker, CheckResult, _differ, _format_value, _quantities
 from kblam.config import Config
-from kblam.jev import Side, jev_settings
+from kblam.decider import Side, decider_settings
 from kblam.lock import kb_lock
 from kblam.finding import (
     FILENAME_RE,
@@ -72,9 +72,9 @@ class PutResult:
     stamped: list[tuple[str, str]] = field(default_factory=list)  # (target ID, fingerprint written)
     suspect: list[str] = field(default_factory=list)              # dependents this put made suspect
     recorded: bool = False                                        # tree.hash advanced (SPEC §8 rule)
-    check: CheckResult | None = None                              # the Jev check (SPEC §6), once validation passed
+    check: CheckResult | None = None                              # the decider check (SPEC §6), once validation passed
     review: list[review.ReviewItem] = field(default_factory=list) # review items open for this write
-    unchecked: review.ReviewItem | None = None                    # set when Jev could not answer everything
+    unchecked: review.ReviewItem | None = None                    # set when the decider could not answer everything
     closed_items: list[review.ReviewItem] = field(default_factory=list)  # items this put's check closed (§6.4)
     rejected_items: list[review.ReviewItem] = field(default_factory=list)  # recorded by a refused put (§6.4)
     stale: list[str] = field(default_factory=list)      # claim-task/checked-use IDs this put makes stale
@@ -440,7 +440,7 @@ def _stamp_nulls(staged: Finding, others: list[Finding], shown: str,
 
 
 def put(cfg: Config, source: Path, *, client_factory=None) -> PutResult:
-    """Validate the KB as it would be with `source` in place, run the Jev check, and move it in only
+    """Validate the KB as it would be with `source` in place, run the decider check, and move it in only
     if both pass.
 
     Null depends_on fingerprints are stamped first. Only errors in the incoming finding and errors the
@@ -451,9 +451,9 @@ def put(cfg: Config, source: Path, *, client_factory=None) -> PutResult:
     A refused write records a rejected item per rejecting verdict (§6.4).
     K1-K12 refuse as before; K13 and K15 never do, and K14 refuses only for an excerpt the installed
     finding did not already have affected (§5.2.4).
-    Jev is asked before the lock is taken; under the lock the candidates are recomputed against the
-    current tree and only pairs it gained meanwhile are asked (SPEC §12 M5). `client_factory`
-    builds the JevClient (tests pass one with a fake transport).
+    The decision model is asked before the lock is taken; under the lock the candidates are recomputed
+    against the current tree and only pairs it gained meanwhile are asked (SPEC §12 M5).
+    `client_factory` builds the DeciderClient (tests pass one with a fake transport).
     """
     source = Path(source)
     with Checker(cfg, client_factory) as checker:
@@ -463,7 +463,8 @@ def put(cfg: Config, source: Path, *, client_factory=None) -> PutResult:
 
 
 def _prefetch(cfg: Config, source: Path, checker: Checker) -> None:
-    """Ask Jev what the check of `source` will need, if it would pass validation as the tree is now."""
+    """Ask the decision model what the check of `source` will need, if it would pass validation as the
+    tree is now."""
     if not checker.policy.enabled:
         return
     try:
@@ -887,7 +888,7 @@ def _removal_problems(cfg: Config, view: KBView, finding: Finding, target: Findi
         problems.append(f"{finding_id} has a quantity kblam cannot read (kblam validate reports it under K1), so "
                         f"kblam cannot tell whether {target_id} gives it")
     elif mine:
-        tolerance = jev_settings(cfg).quantity_rel_tolerance
+        tolerance = decider_settings(cfg).quantity_rel_tolerance
         theirs = _quantities(target)
         lost = [(name, value, unit) for key, name, value, unit in mine
                 if not any(key == k and unit == u and not _differ(value, v, tolerance) for k, _n, v, u in theirs)]

@@ -13,12 +13,12 @@ read-only call — runs inside `changes`: the whole KB tree (m611_helpers.tree) 
 read-only call, and for a record-level refusal apart from the §6 check state `validate --record` writes
 before it validates) and as equal source state. Every Run is asserted in full: exit code, whole stdout,
 and stderr byte for byte (the write commands here carry a tree.hash note on stderr, and a `validate
---record` over a KB with a finding carries the §6 Jev note). The tests' own fixture edits — deleting or
+--record` over a KB with a finding carries the §6 decider note). The tests' own fixture edits — deleting or
 renaming a record file, restoring bytes, removing `.kblam/` to stand in for a clone — sit outside those
 windows. No test calls `accept_tree`: this group's subject is K13 (the missing record and the registry)
 and tree.hash behaviour, and `accept_tree` re-records tree.hash unconditionally. Offline and
 deterministic: `frozen_today` pins `created` and a decision's `date` at 2026-09-28, and the fixtures
-enable no Jev verdict.
+enable no decider verdict.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from pathlib import Path
 import m611_helpers as m
 from conftest import dump_record
 from kblam.finding import fingerprint, yaml_rt
-from kblam.jev import CACHE_NAME, PairCache
+from kblam.decider import CACHE_NAME, PairCache
 from kblam.treehash import read_recorded, tree_digest_v2
 from kblam.view import load_view
 
@@ -59,8 +59,8 @@ RECORDED = "; recorded .kblam/tree.hash for this tree"
 NOT_RECORDED = "; tree.hash not recorded"
 PENDING = "claim-task-0001 open replication of F-0001: Does an independent measurement establish the claim?"
 # The §6 check phase's own output for the one finding the clone tests install.
-JEV_NOTE = ("kblam validate --record: [jev.thresholds] enables no Jev verdict, so Jev was not asked "
-            "(quantities were compared)\n")
+DECIDER_NOTE = ("kblam validate --record: [decider.thresholds] enables no decider verdict, so the decider was "
+                "not asked (quantities were compared)\n")
 # The index is generated, so deleting or renaming a record leaves it stale until `review index` runs.
 STALE_INDEX = (f"K13 {INDEX}: INDEX.md differs from the generated review index; it is never edited by "
                f"hand. Run kblam review index to regenerate it")
@@ -72,9 +72,9 @@ OUT_OF_BAND = (f"kblam review index: findings/ or {REVIEW}/ was changed outside 
                f"wrote it; tree.hash not advanced. Run kblam validate --record once the change is "
                f"validated.\n")
 # SPEC §8 item 3: what `validate --record` adds when it bootstraps a clone's one finding.
-BASELINE = ("kblam validate: there was no .kblam/tree.hash (a new clone, or .kblam/ was deleted), so Jev was "
-            "not asked: 1 finding(s) accepted from the repository as checked at their current fingerprints. "
-            "kblam audit checks them with Jev")
+BASELINE = ("kblam validate: there was no .kblam/tree.hash (a new clone, or .kblam/ was deleted), so the "
+            "decider was not asked: 1 finding(s) accepted from the repository as checked at their current "
+            "fingerprints. kblam audit checks them with the decider")
 INDEX_WRITTEN = f"kblam review index: wrote {INDEX}\n"
 
 NOTHING: set[str] = set()
@@ -498,7 +498,7 @@ def test_forget_missing_prints_each_id_it_drops(kb, source_repo):
     missing-record issue per ID — on research-review/challenges/source-challenge-0001.yaml and
     research-review/tasks/claim-task-0001.yaml — then "kblam validate: 3 error(s) in research-review/"; `review index`
     exits 0 and keeps both IDs registered; `validate --record` exits 1, prints the check line "kblam
-    validate --record: F-0001 (<fingerprint>): 0 candidate(s)" and the §6 Jev note on stderr, and keeps
+    validate --record: F-0001 (<fingerprint>): 0 candidate(s)" and the §6 decider note on stderr, and keeps
     both IDs; `validate --record --forget-missing` exits 0, prints that check line, then "forgot claim-task-0001
     (no record in research-review/)" and "forgot source-challenge-0001 (no record in research-review/)" — one line per
     ID, in ID order — then "kblam validate: OK (1 findings); recorded .kblam/tree.hash for this tree", and
@@ -535,10 +535,10 @@ def test_forget_missing_prints_each_id_it_drops(kb, source_repo):
         missing(kb, "source-challenge-0001"),
         missing(kb, "claim-task-0001"),
         f"kblam validate: 2 error(s) in research-review/{NOT_RECORDED}",
-    ]) + "\n", "validate --record", code=1, err=JEV_NOTE)
+    ]) + "\n", "validate --record", code=1, err=DECIDER_NOTE)
     assert m.registry(kb) == ["claim-task-0001", "source-challenge-0001"]
 
-    run = forget(kb, source_repo, code=0, changed={CHECKS, REGISTRY, TREE_HASH}, err=JEV_NOTE)
+    run = forget(kb, source_repo, code=0, changed={CHECKS, REGISTRY, TREE_HASH}, err=DECIDER_NOTE)
     assert run.out == "\n".join([
         check_line(kb, "F-0001"),
         forgot("claim-task-0001"),
@@ -566,7 +566,7 @@ def test_a_fresh_clone_creates_the_registry_from_the_records_present(kb, source_
     index are committed and stay. Commands after it, each bracketed: `kblam validate` (a read: exit 0),
     `kblam review index` (the clone's first write: the tree validates cleanly, so it bootstraps, writing
     the registry from the records present, tree.hash and the accepted-from-the-repository mark in
-    `.kblam/pairs.sqlite`, asking Jev nothing), then, after `.kblam/` is removed again (a fixture edit),
+    `.kblam/pairs.sqlite`, asking the decider nothing), then, after `.kblam/` is removed again (a fixture edit),
     `kblam validate --record` (the same bootstrap by the explicit path), `kblam review list` (a read).
     Files changed: the two staged records and their receipts, then each record with the review index,
     registry and tree.hash, then the registry, tree.hash and `.kblam/pairs.sqlite` (each bootstrap);
@@ -574,7 +574,7 @@ def test_a_fresh_clone_creates_the_registry_from_the_records_present(kb, source_
     0 with "kblam review index: wrote research-review/INDEX.md and .kblam/tree.hash" and nothing on
     stderr; the registry it writes holds both records present, in ID order; `validate --record` exits 0,
     printing the pending-task line, "kblam validate: OK (1 findings); 1 pending task(s); recorded
-    .kblam/tree.hash for this tree" and the note that Jev was not asked and 1 finding was accepted from
+    .kblam/tree.hash for this tree" and the note that the decider was not asked and 1 finding was accepted from
     the repository, writing the same registry. Acceptance 6: the registry is created from the records
     present, so a clone loses no registration."""
     kb.add("F-0001", "ratio", m.CLAIM)                    # fixture edit: the finding the task binds

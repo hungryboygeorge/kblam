@@ -1,11 +1,11 @@
-"""The Jev question shapes (SPEC §6.2).
+"""The decider question shapes (SPEC §6.2).
 
-The wording itself lives in each project's `kblam.toml` under `[jev.prompt]` (§9), so a project can
+The wording itself lives in each project's `kblam.toml` under `[decider.prompt]` (§9), so a project can
 adapt it. This module owns what the API contract fixes: the relation option keys, the question
 `type`s, the state shapes and SHAPE_VERSION. `load_questions` turns the config's tables into the two
 question dicts as they are sent, and `prompt_id` hashes them: any edit to the text, and any change to
 a shape, changes the id. Each question also has its own id (`relation_prompt_id`,
-`revision_prompt_id`, M6.10): that is what `[jev.thresholds]` records and what keys the question's
+`revision_prompt_id`, M6.10): that is what `[decider.thresholds]` records and what keys the question's
 cached answers (§6.5), so answers and thresholds calibrated on other wording are never reused or
 trusted, and editing one question leaves the other's calibration and cache intact. `state_hash`
 identifies one side of a question's state as it is sent (§6.5).
@@ -31,7 +31,7 @@ REVISION_TYPE = "noul"
 
 RELATION_OPTIONS = ("same_fact", "restates_and_extends", "cannot_both_be_true", "compatible_same_subject",
                     "unrelated")
-REVISION_ANSWERS = ("true", "false")   # the Noul's answers, as [jev.prompt.revision.criteria] keys
+REVISION_ANSWERS = ("true", "false")   # the Noul's answers, as [decider.prompt.revision.criteria] keys
 
 PROMPT_KEYS = (RELATION_KEY, REVISION_KEY)
 CRITERION_KEYS = ("what", "not_for", "examples")
@@ -39,8 +39,8 @@ QUESTION_KEYS = ("instructions", "criteria")
 
 # Where the prompt went (SPEC §9): every message about prompt_version says this, so a project
 # upgrading kblam is told what to do rather than just that its key is unknown.
-PROMPT_MOVED = (f"the Jev questions now live in {CONFIG_NAME} under [jev.prompt.relation] and "
-                f"[jev.prompt.revision], and [jev.thresholds] carries relation_prompt_id and "
+PROMPT_MOVED = (f"the decider questions now live in {CONFIG_NAME} under [decider.prompt.relation] and "
+                f"[decider.prompt.revision], and [decider.thresholds] carries relation_prompt_id and "
                 f"revision_prompt_id, the ids of those questions (kblam prompt-id prints them), instead "
                 f"of prompt_version")
 
@@ -58,7 +58,7 @@ def side_state(claim: str, scope: list[str]) -> dict:
 
 def state_hash(side: dict) -> str:
     """A side's state hash (SPEC §6.5): the hash of `side_state(...)` exactly as it is sent. Cached
-    answers and resolutions are keyed by it, so an edit Jev does not see (evidence, quantities, label,
+    answers and resolutions are keyed by it, so an edit the decider does not see (evidence, quantities, label,
     title) keeps them, and one to the claim or the scope does not."""
     return _digest(side)
 
@@ -99,34 +99,34 @@ def _examples(where: str, value) -> list[str]:
 
 
 def _relation_question(raw) -> dict:
-    table = _keys(f"[jev.prompt.{RELATION_KEY}]", raw, QUESTION_KEYS)
-    criteria = _keys(f"[jev.prompt.{RELATION_KEY}.criteria]", table["criteria"], RELATION_OPTIONS)
+    table = _keys(f"[decider.prompt.{RELATION_KEY}]", raw, QUESTION_KEYS)
+    criteria = _keys(f"[decider.prompt.{RELATION_KEY}.criteria]", table["criteria"], RELATION_OPTIONS)
     options = {}
     for option in RELATION_OPTIONS:  # in code order, so the request body does not depend on the file
-        where = f"[jev.prompt.{RELATION_KEY}.criteria.{option}]"
+        where = f"[decider.prompt.{RELATION_KEY}.criteria.{option}]"
         entry = _keys(where, criteria[option], CRITERION_KEYS)
         options[option] = {"what": _text(f"{where} what", entry["what"]),
                            "not_for": _text(f"{where} not_for", entry["not_for"]),
                            "examples": _examples(f"{where} examples", entry["examples"])}
-    return {"type": RELATION_TYPE, "instructions": _text(f"[jev.prompt.{RELATION_KEY}] instructions",
+    return {"type": RELATION_TYPE, "instructions": _text(f"[decider.prompt.{RELATION_KEY}] instructions",
                                                          table["instructions"]),
             "criteria": options}
 
 
 def _revision_question(raw) -> dict:
-    table = _keys(f"[jev.prompt.{REVISION_KEY}]", raw, QUESTION_KEYS)
-    criteria = _keys(f"[jev.prompt.{REVISION_KEY}.criteria]", table["criteria"], REVISION_ANSWERS)
+    table = _keys(f"[decider.prompt.{REVISION_KEY}]", raw, QUESTION_KEYS)
+    criteria = _keys(f"[decider.prompt.{REVISION_KEY}.criteria]", table["criteria"], REVISION_ANSWERS)
     return {"type": REVISION_TYPE,
-            "instructions": _text(f"[jev.prompt.{REVISION_KEY}] instructions", table["instructions"]),
-            "criteria": {answer: _text(f"[jev.prompt.{REVISION_KEY}.criteria] {answer}", criteria[answer])
+            "instructions": _text(f"[decider.prompt.{REVISION_KEY}] instructions", table["instructions"]),
+            "criteria": {answer: _text(f"[decider.prompt.{REVISION_KEY}.criteria] {answer}", criteria[answer])
                          for answer in REVISION_ANSWERS}}
 
 
 def load_questions(prompt) -> tuple[dict, dict]:
-    """The `[jev.prompt]` table of kblam.toml as (relation question, revision question), validated:
+    """The `[decider.prompt]` table of kblam.toml as (relation question, revision question), validated:
     the option keys are exactly RELATION_OPTIONS, the Noul's exactly true/false, every text field a
     non-empty string and every `examples` a list of strings. Anything else raises ConfigError."""
-    table = _keys("[jev.prompt]", prompt, PROMPT_KEYS)
+    table = _keys("[decider.prompt]", prompt, PROMPT_KEYS)
     return _relation_question(table[RELATION_KEY]), _revision_question(table[REVISION_KEY])
 
 
@@ -134,7 +134,7 @@ def prompt_id(relation: dict, revision: dict) -> str:
     """The prompt's identity: 12 hex digits of the sha256 of the questions as they are sent (with
     SHAPE_VERSION), over canonical JSON. Parsed values, so reformatting the TOML does not change it
     and any change to the text does. Since M6.10 each question has its own id (below); a
-    `[jev.thresholds]` that records this combined one still vouches for both while it is current."""
+    `[decider.thresholds]` that records this combined one still vouches for both while it is current."""
     return _digest({"shape": SHAPE_VERSION, RELATION_KEY: relation, REVISION_KEY: revision})
 
 
@@ -150,7 +150,7 @@ def revision_prompt_id(revision: dict) -> str:
 
 
 def questions_for_api(prompt) -> tuple[str, dict, dict]:
-    """(prompt_id, relation question, revision question) for the `[jev.prompt]` table `prompt`."""
+    """(prompt_id, relation question, revision question) for the `[decider.prompt]` table `prompt`."""
     relation, revision = load_questions(prompt)
     return prompt_id(relation, revision), relation, revision
 

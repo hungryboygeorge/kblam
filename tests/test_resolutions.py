@@ -1,8 +1,8 @@
 """M6.10 committed resolutions (SPEC §6.4 "Resolutions", §3, §6.3): `kblam resolve` appends to
 kblam.resolutions.jsonl on the sides' state hashes, later checks (on any clone) suppress what a
-resolution covers and what a pre-M6.10 row of pairs.sqlite covers, a resolution survives an edit Jev
+resolution covers and what a pre-M6.10 row of pairs.sqlite covers, a resolution survives an edit the decider
 does not see and lapses with the claim or the scope, a quantity_conflict is never suppressed or
-resolved, a damaged file fails loudly, and a `revision` item's messages. Jev is the fake of
+resolved, a damaged file fails loudly, and a `revision` item's messages. The scripted decider comes from
 test_check.py; nothing here touches the network."""
 
 from __future__ import annotations
@@ -17,10 +17,10 @@ from datetime import datetime, timezone
 
 import pytest
 
-from kblam import cli, jev_prompts, resolutions
+from kblam import cli, decider_prompts, resolutions
 from kblam.config import RESOLUTIONS_NAME, load_config
 from kblam.finding import fingerprint, fingerprint_v1, parse_finding
-from kblam.jev import PairCache, Side
+from kblam.decider import PairCache, Side
 from kblam.review import (REVIEW_NAME, ReviewItem, current_fingerprints, item_id_of, load_items, save_items)
 from kblam.store import edit_finding
 from kblam.view import load_view
@@ -35,7 +35,7 @@ E1_EDITED = "The motor draws 1.8 A while the lamp is warming."
 
 def state(claim: str, scope: list[str] | None = None) -> str:
     """The state hash of a side as the fixtures write it (scope [MX-200] unless given)."""
-    return jev_prompts.state_hash(jev_prompts.side_state(claim, scope or ["MX-200"]))
+    return decider_prompts.state_hash(decider_prompts.side_state(claim, scope or ["MX-200"]))
 
 
 def lines(kb) -> list[dict]:
@@ -214,7 +214,7 @@ def test_a_resolution_suppresses_the_pair_in_either_direction(jkb, capsys):
     ("label: observed", "label: inferred"),
     ("title: Title of F-0002", "title: Motor drift after warm-up"),
 ])
-def test_a_resolution_survives_an_edit_jev_does_not_see(jkb, old, new):
+def test_a_resolution_survives_an_edit_decider_does_not_see(jkb, old, new):
     item_id = restated(jkb)
     fingerprint = fingerprint_of(jkb, "F-0002")
     assert run(jkb, "resolve", item_id, "--distinct", REASON) == 0
@@ -491,7 +491,7 @@ N3 = "Motor output is steady after one and a half minutes of warm-up."
 
 
 def re_raised(kb, relation=("restates_and_extends", 0.60, 0.70)) -> str:
-    """The pair resolved distinct, then F-0002's claim rewritten so Jev raises it again: the new item's ID."""
+    """The pair resolved distinct, then F-0002's claim rewritten so the decider raises it again: the new item's ID."""
     earlier_id = restated(kb)
     assert run(kb, "resolve", earlier_id, "--distinct", REASON) == 0
     kb.fake.relations[(E1, N2)] = relation
@@ -1102,7 +1102,7 @@ def test_resolve_refuses_both_or_neither_of_distinct_and_reaffirm(jkb, capsys):
     assert snapshot(jkb) == before and open_ids(jkb) == [item_id]  # the refusal wrote nothing
     assert run(jkb, "resolve", item_id) == 2
     assert capsys.readouterr().err == (
-        "kblam resolve: give --distinct REASON to say why Jev misread the item, --reaffirm to re-record the "
+        "kblam resolve: give --distinct REASON to say why the decider misread the item, --reaffirm to re-record the "
         "pair's earlier distinct resolution, or --withdrawn REASON to close a rejected item whose finding was "
         "withdrawn\n")
     assert snapshot(jkb) == before and open_ids(jkb) == [item_id]  # neither refusal wrote anything

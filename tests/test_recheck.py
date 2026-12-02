@@ -1,7 +1,7 @@
 """`kblam recheck` (SPEC §4, §7, §8.3): a finding's check: command runs only in recheck, and only once it
 is approved on this machine, by the agent that read its block and ran `--approve` (the default) or, when
 kblam.toml sets recheck_person_approval, by a person at a terminal. The approvals live in the git
-directory, where no commit can write, and a command runs without the Jev key's variable. The commands here
+directory, where no commit can write, and a command runs without the decider key's variable. The commands here
 are local Python scripts under tmp_path; nothing touches the network."""
 
 from __future__ import annotations
@@ -1168,7 +1168,7 @@ print(*(name + "=" + os.environ.get(name, "absent") for name in sys.argv[1:]))
 """
 
 
-def test_a_check_runs_without_the_variable_the_jev_key_is_read_from(kb, capsys, monkeypatch):
+def test_a_check_runs_without_the_variable_the_decider_key_is_read_from(kb, capsys, monkeypatch):
     kb.write(f"{EVIDENCE}/env.py", ENV_SCRIPT)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-secret")
     monkeypatch.setenv("KBLAM_TEST_OTHER", "kept")
@@ -1181,7 +1181,7 @@ def test_a_check_runs_without_the_variable_the_jev_key_is_read_from(kb, capsys, 
 
 def test_the_variable_removed_is_the_one_this_machine_reads_the_key_from(kb, capsys, monkeypatch, home):
     (home / "kblam").mkdir()
-    (home / "kblam" / "config.toml").write_text('[jev]\nkey_env = "KBLAM_TEST_KEY"\n', encoding="utf-8")
+    (home / "kblam" / "config.toml").write_text('[decider]\nkey_env = "KBLAM_TEST_KEY"\n', encoding="utf-8")
     kb.write(f"{EVIDENCE}/env.py", ENV_SCRIPT)
     monkeypatch.setenv("KBLAM_TEST_KEY", "sk-or-secret")
     monkeypatch.setenv("OPENROUTER_API_KEY", "not-the-key-here")

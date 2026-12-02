@@ -21,11 +21,12 @@ from kblam import resolutions, review
 from kblam.check import CONFLICT, LOW_CONFIDENCE, RESTATES, REVISION, SAME_FACT, parse_policy
 from kblam.config import Config
 from kblam.finding import fingerprint_as, is_v1_fingerprint
-from kblam.jev import jev_settings
+from kblam.decider import decider_settings
 from kblam.review import ReviewItem
 from kblam.view import KBView, load_view
 
-# §6.4's Jev verdicts, in its table's order. quantity_conflict is code, not Jev, and is not calibrated.
+# §6.4's decider verdicts, in its table's order. quantity_conflict is code, not the decider, and is not
+# calibrated.
 VERDICTS = (SAME_FACT, CONFLICT, REVISION, RESTATES, LOW_CONFIDENCE)
 MIN_CLOSED = 20                             # §10.7: closed items of a verdict before its share decides anything
 BAR_PERCENT = {"reject": 10, "review": 50}  # §10.7: the share of false alarms each mode's §10.4 bar allows
@@ -69,7 +70,7 @@ def reworded(cfg: Config, view: KBView | None = None) -> list[ReviewItem]:
 class VerdictStats:
     """One verdict's closed items (§10.7)."""
     verdict: str
-    mode: str | None           # the mode [jev.thresholds] gives it; None when the verdict is disabled
+    mode: str | None           # the mode [decider.thresholds] gives it; None when the verdict is disabled
     review_closed: int
     review_distinct: int
     rejected_closed: int
@@ -95,9 +96,10 @@ class VerdictStats:
 
 
 def stats(cfg: Config, view: KBView | None = None) -> list[VerdictStats]:
-    """The closed items of each verdict in VERDICTS, with its mode from `[jev.thresholds]`. `low_confidence`
-    only ever raises review items (§6.4), so it is judged as a review verdict while it is enabled."""
-    policy = parse_policy(jev_settings(cfg).thresholds)
+    """The closed items of each verdict in VERDICTS, with its mode from `[decider.thresholds]`.
+    `low_confidence` only ever raises review items (§6.4), so it is judged as a review verdict while it is
+    enabled."""
+    policy = parse_policy(decider_settings(cfg).thresholds)
     modes = {verdict: threshold.mode for verdict, threshold in policy.verdicts.items()}
     if policy.low_confidence_review is not None:
         modes[LOW_CONFIDENCE] = "review"
@@ -161,7 +163,7 @@ def stats_lines(rows: list[VerdictStats]) -> list[str]:
                   f"{row.rejected_closed - row.rejected_distinct} otherwise), review items {row.review_closed} "
                   f"closed ({row.review_distinct} distinct, {row.review_closed - row.review_distinct} otherwise)")
         if row.counted is None:
-            result = "disabled in [jev.thresholds], so no bar applies"
+            result = "disabled in [decider.thresholds], so no bar applies"
         else:
             kind, closed, distinct = row.counted
             if closed < MIN_CLOSED:

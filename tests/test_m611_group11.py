@@ -146,7 +146,7 @@ def test_warnings_only_validate_finding_put_and_stop_exit_zero(kb, source_repo, 
     --by reviewer-b (0, confirmed + K14 range warning): {research-review/challenges/source-challenge-0001.yaml,
     research-review/INDEX.md, .kblam/tree.hash}. validate (0, K14 warning and OK): none.
     edit F-0001 (no --by, 0, staged path): {.kblam/staging/F-0001-ratio.md,
-    .kblam/staging/F-0001.edit-base.json}; finding put (no --by, 0, installed path + K14 warning + disabled Jev):
+    .kblam/staging/F-0001.edit-base.json}; finding put (no --by, 0, installed path + K14 warning + disabled decider):
     {findings/calibration/F-0001-ratio.md, .kblam/staging/F-0001-ratio.md, .kblam/tree.hash,
     .kblam/staging/F-0001.edit-base.json, .kblam/pairs.sqlite, .kblam/review.jsonl,
     .kblam/checks.jsonl}. validate afterwards (0,
@@ -173,7 +173,7 @@ def test_warnings_only_validate_finding_put_and_stop_exit_zero(kb, source_repo, 
                     ".kblam/review.jsonl", ".kblam/checks.jsonl"},
              out=(u23k_warning(".kblam/staging/F-0001-ratio.md")
                   + f"kblam put: F-0001 -> {U23K_FINDING}\n"),
-             err="kblam put: [jev.thresholds] enables no Jev verdict, so Jev was not asked "
+             err="kblam put: [decider.thresholds] enables no decider verdict, so the decider was not asked "
                  "(quantities were compared)\n")
     u23k_run(kb, source_repo, ("validate",), out=expected)
     finding = kb.root / U23K_FINDING
@@ -195,7 +195,7 @@ def test_pending_only_validate_record_and_finding_put_and_stop_exit_zero(kb, sou
     validate (no --by, 0, claim-task-0001 open replication and OK; 1 pending task): none.
     new calibration 'Independent tray contact' (no --by, 0, staged path):
     {.kblam/staging/F-0002-independent-tray-contact.md}; put finding (no --by, 0,
-    installed path + disabled Jev): {findings/calibration/F-0002-independent-tray-contact.md,
+    installed path + disabled decider): {findings/calibration/F-0002-independent-tray-contact.md,
     findings/INDEX.md, .kblam/staging/F-0002-independent-tray-contact.md, .kblam/tree.hash,
     .kblam/pairs.sqlite, .kblam/review.jsonl, .kblam/checks.jsonl}; validate afterwards
     (0, pending claim-task and OK with 2 findings): none. An out-of-band body-only edit of F-0002
@@ -219,7 +219,7 @@ def test_pending_only_validate_record_and_finding_put_and_stop_exit_zero(kb, sou
                     ".kblam/tree.hash", ".kblam/pairs.sqlite", ".kblam/review.jsonl",
                     ".kblam/checks.jsonl"},
              out=f"kblam put: F-0002 -> {installed}\n",
-             err="kblam put: [jev.thresholds] enables no Jev verdict, so Jev was not asked "
+             err="kblam put: [decider.thresholds] enables no decider verdict, so the decider was not asked "
                  "(quantities were compared)\n")
     expected = pending + "kblam validate: OK (2 findings); 1 pending task(s)\n"
     u23k_run(kb, source_repo, ("validate",), out=expected)
@@ -361,12 +361,12 @@ def test_review_index_and_validate_are_byte_identical_across_runs(kb, source_rep
 
 
 @pytest.fixture
-def u23k_jev_kb(request):
+def u23k_decider_kb(request):
     return request.getfixturevalue("jkb")
 
 
-def test_finding_jev_rejection_keeps_exit_four_and_roots_unchanged(u23k_jev_kb, source_repo):
-    """Acceptance 4, 6: no review records; F-0001 states E1; committed source; fake Jev same_fact.
+def test_finding_decider_rejection_keeps_exit_four_and_roots_unchanged(u23k_decider_kb, source_repo):
+    """Acceptance 4, 6: no review records; F-0001 states E1; committed source; fake decider same_fact.
 
     new calibration 'Warm up drift' (no --by, 0, staged path):
     {.kblam/staging/F-0002-warm-up-drift.md}; put finding (no --by, 4, rejected R-443913e9
@@ -376,7 +376,7 @@ def test_finding_jev_rejection_keeps_exit_four_and_roots_unchanged(u23k_jev_kb, 
     staged finding nor tree.hash changes. validate afterwards (no --by, 0, OK with 1 finding):
     none; rejected items do not fail validate. Every command preserves source bytes and Git state.
     """
-    kb = u23k_jev_kb
+    kb = u23k_decider_kb
     kb.add("F-0001", "motor", E1)
     m.accept_tree(kb)
     kb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
@@ -391,7 +391,7 @@ def test_finding_jev_rejection_keeps_exit_four_and_roots_unchanged(u23k_jev_kb, 
                   'F-0001 already states this; edit F-0001 instead (kblam edit F-0001). The put was '
                   'refused: send R-443913e9 to the librarian, which resolves it only when the two '
                   'findings state distinct facts (kblam resolve R-443913e9 --distinct "<reason>")\n'
-                  'kblam put: rejected F-0002 by the Jev check (1 reject verdict(s)); findings/ is '
+                  'kblam put: rejected F-0002 by the decider check (1 reject verdict(s)); findings/ is '
                   'unchanged. Fix every verdict above and put it again. The recorded item(s) are listed '
                   f'by kblam items. {U23K_POINTER}\n'))
     u23k_run(kb, source_repo, ("validate",), out="kblam validate: OK (1 findings)\n")

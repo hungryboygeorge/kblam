@@ -14,10 +14,10 @@ kblam.toml, malformed input or any unexpected error it allows the action and pri
   adjudicators set, also deny kblam resolve and kblam rm to an agent type not listed there.
 - Stop, SubagentStop: silent while findings/ and the review root are as kblam last wrote them
   (tree.hash); otherwise check and validate, and block with the failures. With no tree.hash only
-  deterministic rules run, never Jev. SubagentStop is silent for Claude Code's internal agents
+  deterministic rules run, never the decider. SubagentStop is silent for Claude Code's internal agents
   (empty agent_type), which cannot fix findings/.
 
-Only the Stop path imports the validator and the Jev client, so a PreToolUse call stays fast.
+Only the Stop path imports the validator and the decider client, so a PreToolUse call stays fast.
 """
 
 from __future__ import annotations
@@ -37,10 +37,10 @@ from kblam.gitdir import kblam_git_dir
 SKILL_POINTER = "Load the kblam-write skill for how to fix this."
 STATE_USE = (".kblam/ holds kblam's own state and only kblam writes it; stage findings under .kblam/staging/ "
              "(kblam new, kblam edit).")
-CONFIG_USE = (f"{CONFIG_NAME} sets the rules kblam enforces and where kblam sends the Jev API key, so only a "
-              f"person changes it; ask the user to make the change you need.")
+CONFIG_USE = (f"{CONFIG_NAME} sets the rules kblam enforces and where kblam sends the decision model's API "
+              f"key, so only a person changes it; ask the user to make the change you need.")
 RESOLUTIONS_USE = (f"{RESOLUTIONS_NAME} records the adjudicator's resolutions, and only kblam resolve writes "
-                   f"it: the adjudicator closes an item Jev misread with kblam resolve <item-id> --distinct "
+                   f"it: the adjudicator closes an item the decider misread with kblam resolve <item-id> --distinct "
                    f"\"<reason>\", and any other agent sends the item ID to the coordinator or librarian.")
 APPROVALS_USE = ("That folder holds the check: commands approved on this machine, and only kblam recheck "
                  "writes it: an agent approves a command by running kblam recheck with --approve and the "
@@ -688,8 +688,8 @@ def decide_stop(cfg: Config, event: str, data: dict) -> Decision:
         return ALLOW
     if recorded is not None:
         check_findings(cfg, None, command=f"hook {event}")
-    # else a new clone, or .kblam/ was deleted or is tracked (SPEC §8 item 3): checking every finding with Jev
-    # could not finish within the hook's timeout, so only the deterministic rules run, which the committing
+    # else a new clone, or .kblam/ was deleted or is tracked (SPEC §8 item 3): checking every finding with the
+    # decider could not finish within the hook's timeout, so only the deterministic rules run, which the committing
     # machines' pre-commit hooks already ran. Nothing is recorded; kblam validate --record accepts the tree.
     view = load_view(cfg)
     # Warnings alone never block, so only the errors reach the block (SPEC §5, §5.2.4).
@@ -771,7 +771,7 @@ def run(event: str, root: Path | None = None) -> int:
         if event == "SubagentStop" and data.get("agent_type") == "":
             return 0  # an internal agent (prompt suggestions, /btw), not a subagent (SPEC §8 item 3)
         return _stop(cfg, event, data)
-    except ConfigError as exc:  # e.g. a [jev] value kblam.toml may not hold (SPEC §9), found by the check
+    except ConfigError as exc:  # e.g. a [decider] value kblam.toml may not hold (SPEC §9), found by the check
         return _format(event, _note(str(exc)))
     except Exception as exc:  # a hook must never break the agent's work (SPEC §8)
         return _format(event, _note(f"unexpected {type(exc).__name__}: {exc}"))

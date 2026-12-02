@@ -1,10 +1,11 @@
-"""`kblam.resolutions.jsonl`: the committed resolutions of items Jev misread (SPEC §6.4 "Resolutions", §3).
+"""`kblam.resolutions.jsonl`: the committed resolutions of items the decider misread (SPEC §6.4
+"Resolutions", §3).
 
 `kblam resolve` appends one JSON object per line and never rewrites a line: the sides, as [finding ID,
 state hash] pairs (sorted; one side for kind `not_revision`), the kind (`distinct` for an item on a
 pair, `not_revision` for a `revision` item), the reason and the date (UTC). The file sits at the
 repository root and is committed, and git merges it with the union driver, so a resolution reaches
-every clone. Its sides are state hashes (§6.5), so a resolution survives an edit Jev does not see
+every clone. Its sides are state hashes (§6.5), so a resolution survives an edit the decider does not see
 (evidence, quantities, label, title) and lapses when the claim or the scope of a side changes. No
 resolution covers a `quantity_conflict` (§6.3).
 
@@ -26,7 +27,7 @@ DISTINCT = "distinct"            # an item on a pair: the two findings state dis
 NOT_REVISION = "not_revision"    # a `revision` item: the finding states a fact directly
 KINDS = (DISTINCT, NOT_REVISION)
 KEYS = ("date", "kind", "reason", "sides")
-STATE_HASH_RE = re.compile(r"[0-9a-f]{12}")   # jev_prompts.state_hash
+STATE_HASH_RE = re.compile(r"[0-9a-f]{12}")   # decider_prompts.state_hash
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 REAFFIRMED_RE = re.compile(r"reaffirmed: (.*) \(first recorded on (\d{4}-\d{2}-\d{2}) UTC\)")
 

@@ -16,7 +16,7 @@ full: exit code, whole stdout, empty stderr. The test's own fixture edits (writi
 history file, changing a basis file, committing to the source) sit outside those windows. Sources and
 basis files live outside the review root, so nothing here calls `accept_tree`, which re-records
 tree.hash and is not this group's subject. Offline and deterministic: `frozen_today` pins `created`
-and a decision's `date` at 2026-09-28, and the fixtures enable no Jev verdict.
+and a decision's `date` at 2026-09-28, and the fixtures enable no decider verdict.
 """
 
 from __future__ import annotations

@@ -47,10 +47,11 @@ def put(kb, capsys, finding_id: str, slug: str, claim: str, **kw) -> None:
 
 
 def open_unchecked_item(kb, finding_id: str) -> ReviewItem:
-    """An open unchecked item on the finding at its current fingerprint, as a Jev outage leaves one."""
+    """An open unchecked item on the finding at its current fingerprint, as a decider outage leaves one."""
     finding = next(f for f in load_view(kb.cfg).findings if f.file_id == finding_id)
     item = ReviewItem("U-0000abcd", "unchecked", "open", finding_id, fingerprint(finding, "/"),
-                      message="Jev could not answer 1 question(s) for this finding (test)", created="2026-09-26")
+                      message="The decision model could not answer 1 question(s) for this finding (test)",
+                      created="2026-09-26")
     save_items(kb.cfg, [item])
     return item
 
@@ -716,7 +717,7 @@ def test_the_pre_commit_hook_checks_the_commit_git_makes(gkb, capsys):
     assert git_commit(gkb, "-a", "--no-verify", "-m", "a person's deliberate change").returncode == 0
 
 
-# --- KE16: Jev checks that fell back to BM25 ------------------------------------------------------
+# --- KE16: decider checks that fell back to BM25 ------------------------------------------------------
 
 
 def log_record(finding_id: str, similarity: str, when: float) -> str:
@@ -752,7 +753,7 @@ def test_validate_commit_names_the_findings_whose_latest_check_fell_back_to_bm25
     gkb.write(".kblam/checks.jsonl", "\n".join(lines) + "\n")
 
     assert validate_commit(gkb, capsys) == (
-        0, "kblam validate: 2 Jev check(s) since the last commit ran on the BM25 fallback, not embeddings: "
+        0, "kblam validate: 2 decider check(s) since the last commit ran on the BM25 fallback, not embeddings: "
            "F-0002, F-0006\nkblam validate: OK (1 findings)\n")
     code, out, err = run(gkb, capsys, "validate")
     assert code == 0 and "BM25 fallback" not in out + err

@@ -1,8 +1,8 @@
-"""Jev client (SPEC §6.2, §6.5; M3): key loading, retries, the pair cache and the cost log.
+"""Decider client (SPEC §6.2, §6.5; M3): key loading, retries, the pair cache and the cost log.
 
 Requests go through the official `typesafe_sdk` pointed at OpenRouter. The SDK's own retries are
 off; this module retries 408/429/5xx and connection failures itself so that every request is
-logged once to `.kblam/calls.jsonl` with its attempt count. Any failure raises JevUnavailable:
+logged once to `.kblam/calls.jsonl` with its attempt count. Any failure raises DeciderUnavailable:
 a pair that could not be asked is unchecked, never passed.
 
 The API key is loaded only when a request is actually needed (a cache hit needs no key) and is
@@ -34,7 +34,7 @@ from typesafe_sdk import (
     TypeSafeError,
 )
 
-from kblam import jev_prompts
+from kblam import decider_prompts
 from kblam.config import CONFIG_NAME, Config, ConfigError
 from kblam.finding import Finding, fingerprint, plain_data
 
@@ -42,7 +42,7 @@ SYSTEM_ONE_PATH = "/v1/systemone"  # the SDK appends this to its base URL
 CACHE_NAME = "pairs.sqlite"
 LOG_NAME = "calls.jsonl"
 
-DEFAULT_JEV = {
+DEFAULT_DECIDER = {
     "endpoint": "https://openrouter.ai/api/v1/systemone",
     "model": "liquid/d1.3-ultra",
     "expected_served_model": "liquid/d1.3-ultra-20261130",
@@ -55,7 +55,7 @@ DEFAULT_JEV = {
     "ollama_url": "http://127.0.0.1:11434",    # OLLAMA_HOST is never read
     "embedding_query_prefix": "task: search result | query: {text}",
     "embedding_document_prefix": "title: none | text: {text}",
-    "prompt": None,                 # §6.2: the questions themselves ([jev.prompt.*]); required
+    "prompt": None,                 # §6.2: the questions themselves ([decider.prompt.*]); required
     "quantity_rel_tolerance": 0.0,  # §6.3
     "workers": 6,                   # parallel pair requests
     "thresholds": {},               # §6.4; parsed by kblam.check.parse_policy
@@ -80,12 +80,12 @@ MIN_START_INTERVAL = 60 / 1000  # at most 1,000 request starts a minute; Liquid'
 RETRY_STATUSES = frozenset({408, 429})  # plus every 5xx
 
 
-class JevUnavailable(Exception):
-    """Jev could not answer: no key, a failed request, or an unusable response. The pair is unchecked."""
+class DeciderUnavailable(Exception):
+    """The decider could not answer: no key, a failed request, or an unusable response. The pair is unchecked."""
 
 
 @dataclass(frozen=True)
-class JevSettings:
+class DeciderSettings:
     base_url: str
     model: str
     expected_served_model: str
@@ -98,27 +98,27 @@ class JevSettings:
     ollama_url: str
     embedding_query_prefix: str
     embedding_document_prefix: str
-    prompt_id: str                  # sha256 of the questions as sent (jev_prompts.prompt_id)
-    relation_prompt_id: str         # each question's own id (SPEC §6.2): what [jev.thresholds] records
+    prompt_id: str                  # sha256 of the questions as sent (decider_prompts.prompt_id)
+    relation_prompt_id: str         # each question's own id (SPEC §6.2): what [decider.thresholds] records
     revision_prompt_id: str         # and what keys that question's cached answers (§6.5)
-    relation_question: dict         # the questions to send: built from [jev.prompt], never from code
+    relation_question: dict         # the questions to send: built from [decider.prompt], never from code
     revision_question: dict
     quantity_rel_tolerance: float
     workers: int
     thresholds: dict
 
 
-def jev_settings(cfg: Config) -> JevSettings:
-    """The [jev] table of kblam.toml, with SPEC §9 defaults for absent keys. `[jev.prompt]` has no
+def decider_settings(cfg: Config) -> DeciderSettings:
+    """The [decider] table of kblam.toml, with SPEC §9 defaults for absent keys. `[decider.prompt]` has no
     default: the questions are the project's (SPEC §6.2), so a config without them is an error."""
-    if "prompt_version" in cfg.jev:
-        raise ConfigError(f"{CONFIG_NAME}: [jev] prompt_version is gone: {jev_prompts.PROMPT_MOVED}")
-    unknown = sorted(set(cfg.jev) - set(DEFAULT_JEV))
+    if "prompt_version" in cfg.decider:
+        raise ConfigError(f"{CONFIG_NAME}: [decider] prompt_version is gone: {decider_prompts.PROMPT_MOVED}")
+    unknown = sorted(set(cfg.decider) - set(DEFAULT_DECIDER))
     if unknown:
-        raise ConfigError(f"{CONFIG_NAME}: unknown [jev] key(s) {', '.join(unknown)}; "
-                          f"allowed: {', '.join(DEFAULT_JEV)}")
-    raw = {**DEFAULT_JEV, **cfg.jev}
-    for key, default in DEFAULT_JEV.items():
+        raise ConfigError(f"{CONFIG_NAME}: unknown [decider] key(s) {', '.join(unknown)}; "
+                          f"allowed: {', '.join(DEFAULT_DECIDER)}")
+    raw = {**DEFAULT_DECIDER, **cfg.decider}
+    for key, default in DEFAULT_DECIDER.items():
         if default is None:  # "prompt", validated below: absent is an error, not a default
             continue
         value = raw[key]
@@ -129,9 +129,9 @@ def jev_settings(cfg: Config) -> JevSettings:
         else:
             ok = isinstance(value, type(default))
         if not ok:
-            raise ConfigError(f"{CONFIG_NAME}: [jev] {key} must be {type(default).__name__}, got {value!r}")
-    _check_committed(cfg.jev)
-    machine = machine_jev()
+            raise ConfigError(f"{CONFIG_NAME}: [decider] {key} must be {type(default).__name__}, got {value!r}")
+    _check_committed(cfg.decider)
+    machine = machine_decider()
     raw.update(machine)
 
     def source(key: str) -> str:
@@ -139,26 +139,26 @@ def jev_settings(cfg: Config) -> JevSettings:
 
     endpoint = raw["endpoint"].rstrip("/")
     if not endpoint.endswith(SYSTEM_ONE_PATH):
-        raise ConfigError(f"{source('endpoint')}: [jev] endpoint must end in {SYSTEM_ONE_PATH}, got {endpoint!r}")
+        raise ConfigError(f"{source('endpoint')}: [decider] endpoint must end in {SYSTEM_ONE_PATH}, got {endpoint!r}")
     if raw["max_candidates"] < 1 or raw["workers"] < 1:
-        raise ConfigError(f"{CONFIG_NAME}: [jev] max_candidates and workers must be at least 1")
+        raise ConfigError(f"{CONFIG_NAME}: [decider] max_candidates and workers must be at least 1")
     if raw["quantity_rel_tolerance"] < 0:
-        raise ConfigError(f"{CONFIG_NAME}: [jev] quantity_rel_tolerance must be >= 0")
+        raise ConfigError(f"{CONFIG_NAME}: [decider] quantity_rel_tolerance must be >= 0")
     for key in ("topic_bonus", "link_bonus"):
         if raw[key] < 0:
-            raise ConfigError(f"{CONFIG_NAME}: [jev] {key} must be >= 0")
+            raise ConfigError(f"{CONFIG_NAME}: [decider] {key} must be >= 0")
     if raw["ollama_url"] and not raw["ollama_url"].startswith(("http://", "https://")):
-        raise ConfigError(f"{source('ollama_url')}: [jev] ollama_url must be an http:// or https:// URL, "
+        raise ConfigError(f"{source('ollama_url')}: [decider] ollama_url must be an http:// or https:// URL, "
                           f"got {raw['ollama_url']!r}")
     for key in ("embedding_query_prefix", "embedding_document_prefix"):
         if "{text}" not in raw[key]:
-            raise ConfigError(f"{CONFIG_NAME}: [jev] {key} must contain the placeholder {{text}}, "
+            raise ConfigError(f"{CONFIG_NAME}: [decider] {key} must contain the placeholder {{text}}, "
                               f"got {raw[key]!r}")
-    if cfg.jev.get("prompt") is None:
-        raise ConfigError(f"{CONFIG_NAME}: [jev] has no [jev.prompt] table: {jev_prompts.PROMPT_MOVED}. "
-                          f"Copy the [jev.prompt] tables from the kblam.toml template kblam init writes")
-    prompt_id, relation, revision = jev_prompts.questions_for_api(cfg.jev["prompt"])
-    return JevSettings(
+    if cfg.decider.get("prompt") is None:
+        raise ConfigError(f"{CONFIG_NAME}: [decider] has no [decider.prompt] table: {decider_prompts.PROMPT_MOVED}. "
+                          f"Copy the [decider.prompt] tables from the kblam.toml template kblam init writes")
+    prompt_id, relation, revision = decider_prompts.questions_for_api(cfg.decider["prompt"])
+    return DeciderSettings(
         base_url=endpoint[: -len(SYSTEM_ONE_PATH)],
         model=raw["model"],
         expected_served_model=raw["expected_served_model"],
@@ -172,8 +172,8 @@ def jev_settings(cfg: Config) -> JevSettings:
         embedding_query_prefix=raw["embedding_query_prefix"],
         embedding_document_prefix=raw["embedding_document_prefix"],
         prompt_id=prompt_id,
-        relation_prompt_id=jev_prompts.relation_prompt_id(relation),
-        revision_prompt_id=jev_prompts.revision_prompt_id(revision),
+        relation_prompt_id=decider_prompts.relation_prompt_id(relation),
+        revision_prompt_id=decider_prompts.revision_prompt_id(revision),
         relation_question=relation,
         revision_question=revision,
         quantity_rel_tolerance=float(raw["quantity_rel_tolerance"]),
@@ -191,32 +191,32 @@ def _host(url: str) -> str | None:
 
 
 def _check_committed(project: dict) -> None:
-    """The limits on kblam.toml's [jev] table (MACHINE_CONFIG says why): key_env and key_file keep their
+    """The limits on kblam.toml's [decider] table (MACHINE_CONFIG says why): key_env and key_file keep their
     defaults, the endpoint is OpenRouter's over https, and ollama runs on this machine."""
-    machine = f"set it per machine in {MACHINE_CONFIG} ([jev] {{key}}) instead, or delete the line"
+    machine = f"set it per machine in {MACHINE_CONFIG} ([decider] {{key}}) instead, or delete the line"
     for key in ("key_env", "key_file"):
-        if key in project and project[key] != DEFAULT_JEV[key]:
+        if key in project and project[key] != DEFAULT_DECIDER[key]:
             raise ConfigError(
-                f"{CONFIG_NAME}: [jev] {key} must be {DEFAULT_JEV[key]!r} here, got {project[key]!r}. It chooses "
+                f"{CONFIG_NAME}: [decider] {key} must be {DEFAULT_DECIDER[key]!r} here, got {project[key]!r}. It chooses "
                 f"which secret kblam sends as the API key, and {CONFIG_NAME} is committed, so anyone who can "
                 f"change the repository could make kblam send another one; " + machine.format(key=key))
     endpoint = project.get("endpoint")
     if endpoint is not None:
         if not endpoint.startswith("https://") or _host(endpoint) != OPENROUTER_HOST:
             raise ConfigError(
-                f"{CONFIG_NAME}: [jev] endpoint must be an https://{OPENROUTER_HOST}/ URL here, got {endpoint!r}. "
+                f"{CONFIG_NAME}: [decider] endpoint must be an https://{OPENROUTER_HOST}/ URL here, got {endpoint!r}. "
                 f"kblam sends the API key and the findings' claims to it, and {CONFIG_NAME} is committed; to use "
                 f"another endpoint on one machine, " + machine.format(key="endpoint"))
     url = project.get("ollama_url")
     if url and url.startswith(("http://", "https://")) and _host(url) not in LOOPBACK_HOSTS:
         raise ConfigError(
-            f"{CONFIG_NAME}: [jev] ollama_url must name this machine here (127.0.0.1, localhost or [::1]), got "
+            f"{CONFIG_NAME}: [decider] ollama_url must name this machine here (127.0.0.1, localhost or [::1]), got "
             f"{url!r}. kblam sends the findings' titles and claims to it, and {CONFIG_NAME} is committed; to use "
             f"another ollama on one machine, " + machine.format(key="ollama_url"))
 
 
-def machine_jev() -> dict:
-    """The per-machine [jev] settings from MACHINE_CONFIG, if the file exists: only MACHINE_KEYS, as strings.
+def machine_decider() -> dict:
+    """The per-machine [decider] settings from MACHINE_CONFIG, if the file exists: only MACHINE_KEYS, as strings.
     They override kblam.toml's and have none of its limits, since only this machine's user writes them."""
     path = Path(MACHINE_CONFIG).expanduser()
     if not path.is_file():
@@ -229,10 +229,10 @@ def machine_jev() -> dict:
     except (OSError, UnicodeDecodeError) as exc:
         reason = exc.strerror if isinstance(exc, OSError) else "not UTF-8 text"
         raise ConfigError(f"cannot read {where}: {reason}") from None
-    shape = f"it holds only a [jev] table with some of: {', '.join(MACHINE_KEYS)}, each a string"
-    table = raw.get("jev", {})
-    unknown = sorted(set(raw) - {"jev"}) + sorted(f"jev.{k}" for k in (table if isinstance(table, dict) else {})
-                                                 if k not in MACHINE_KEYS)
+    shape = f"it holds only a [decider] table with some of: {', '.join(MACHINE_KEYS)}, each a string"
+    table = raw.get("decider", {})
+    unknown = sorted(set(raw) - {"decider"}) + sorted(
+        f"decider.{k}" for k in (table if isinstance(table, dict) else {}) if k not in MACHINE_KEYS)
     if not isinstance(table, dict) or unknown or not all(isinstance(v, str) for v in table.values()):
         detail = f"unknown key(s) {', '.join(unknown)}; " if unknown else ""
         raise ConfigError(f"{where}: {detail}{shape}")
@@ -259,36 +259,36 @@ class _Secret:
     __str__ = __repr__
 
 
-def load_key(cfg: Config, settings: JevSettings) -> _Secret:
-    """The OpenRouter key from the environment, else from [jev].key_file (a leading ~ is the user's home
+def load_key(cfg: Config, settings: DeciderSettings) -> _Secret:
+    """The OpenRouter key from the environment, else from [decider].key_file (a leading ~ is the user's home
     directory; another relative path is relative to the repository root). Messages never contain it."""
     value = os.environ.get(settings.key_env, "").strip()
     if value:
         return _Secret(value)
     if not settings.key_file:
-        raise JevUnavailable(f"no Jev API key: set the {settings.key_env} environment variable or "
-                             f"[jev] key_file in {CONFIG_NAME}")
+        raise DeciderUnavailable(f"no decider API key: set the {settings.key_env} environment variable or "
+                                 f"[decider] key_file in {CONFIG_NAME}")
     path = Path(settings.key_file).expanduser()
     if not path.is_absolute():
         path = cfg.repo_root / path
     if not path.exists():
-        raise JevUnavailable(f"no Jev API key: the {settings.key_env} environment variable is not set and the "
-                             f"key file {settings.key_file} ({path}) does not exist; save the OpenRouter key "
-                             f"there or set {settings.key_env}")
+        raise DeciderUnavailable(f"no decider API key: the {settings.key_env} environment variable is not set and the "
+                                 f"key file {settings.key_file} ({path}) does not exist; save the OpenRouter key "
+                                 f"there or set {settings.key_env}")
     try:
         text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         reason = exc.strerror if isinstance(exc, OSError) else "not UTF-8 text"
-        raise JevUnavailable(f"cannot read the Jev key file {path}: {reason}") from None
+        raise DeciderUnavailable(f"cannot read the decider key file {path}: {reason}") from None
     value = text.strip()
     if not value or any(c.isspace() for c in value) or not value.isascii() or not value.isprintable():
-        raise JevUnavailable(f"the Jev key file {path} must contain only the API key, on one line")
+        raise DeciderUnavailable(f"the decider key file {path} must contain only the API key, on one line")
     return _Secret(value)
 
 
 @dataclass(frozen=True)
 class Side:
-    """One finding as Jev sees it: claim and scope, plus the ID and M2 fingerprint that logs and items
+    """One finding as the decider sees it: claim and scope, plus the ID and M2 fingerprint that logs and items
     carry. Cached answers are keyed by its state hash, not its fingerprint (SPEC §6.5)."""
 
     finding_id: str
@@ -298,7 +298,7 @@ class Side:
 
     @classmethod
     def of(cls, finding: Finding, separator: str) -> Side:
-        """`finding` as Jev sees it; `separator` is the KB's [kb] scope_separator, which its fingerprint
+        """`finding` as the decider sees it; `separator` is the KB's [kb] scope_separator, which its fingerprint
         splits scope values at (SPEC §5.1). The state sent keeps the scope as written."""
         meta = finding.meta if isinstance(finding.meta, dict) else {}
         scope = plain_data(meta.get("scope"))
@@ -308,20 +308,20 @@ class Side:
                    tuple(str(s) for s in scope or ()), fingerprint(finding, separator))
 
     def state(self) -> dict:
-        return jev_prompts.side_state(self.claim, list(self.scope))
+        return decider_prompts.side_state(self.claim, list(self.scope))
 
     @property
     def state_hash(self) -> str:
         """The hash of this side's state exactly as it is sent (SPEC §6.5)."""
-        return jev_prompts.state_hash(self.state())
+        return decider_prompts.state_hash(self.state())
 
 
-def question_prompt_id(settings: JevSettings, kind: str) -> str:
+def question_prompt_id(settings: DeciderSettings, kind: str) -> str:
     """The id of the question `kind` ("relation" or "revision") asks: its own (SPEC §6.2)."""
-    return settings.relation_prompt_id if kind == jev_prompts.RELATION_KEY else settings.revision_prompt_id
+    return settings.relation_prompt_id if kind == decider_prompts.RELATION_KEY else settings.revision_prompt_id
 
 
-def cache_key(settings: JevSettings, kind: str, existing_state: str, new_state: str) -> tuple:
+def cache_key(settings: DeciderSettings, kind: str, existing_state: str, new_state: str) -> tuple:
     """The pair-cache key of one question (SPEC §6.5): (expected served model, the question's own prompt
     id, kind, the state hash of `existing` or "" for a revision question, the state hash of `new`)."""
     return (settings.expected_served_model, question_prompt_id(settings, kind), kind, existing_state, new_state)
@@ -369,7 +369,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-class CacheSchemaError(JevUnavailable):
+class CacheSchemaError(DeciderUnavailable):
     """The pair cache on disk was written by an older kblam, whose rows were keyed by prompt_version
     (an integer). It is never dropped silently: the answers in it are only a cache, but replacing the
     file is the user's call."""
@@ -385,7 +385,7 @@ class PairCache:
     Two more tables hold review-workflow state (M5): `distinct_pairs`, the resolutions recorded before
     M6.10 (the reasons given to `kblam resolve --distinct` for a pair at given v1 fingerprints, unordered;
     a revision item's second side is empty), which only `kblam upgrade` reads, to move them into
-    kblam.resolutions.jsonl, and `checked`, each (finding, fingerprint) whose Jev check got an answer to
+    kblam.resolutions.jsonl, and `checked`, each (finding, fingerprint) whose decider check got an answer to
     every question: a finding counts as checked at its fingerprint, not its state hash (SPEC §6.5)."""
 
     SCHEMA = """
@@ -512,13 +512,13 @@ class _Failed(Exception):
         self.attempts = attempts
 
 
-class JevClient:
+class DeciderClient:
     """Asks the §6.2 questions. Use as a context manager, or call close()."""
 
     def __init__(self, cfg: Config, *, transport=None, sleep=time.sleep,
                  max_attempts: int = MAX_ATTEMPTS, timeout: float = REQUEST_TIMEOUT):
         self.cfg = cfg
-        self.settings = jev_settings(cfg)
+        self.settings = decider_settings(cfg)
         self.cache = PairCache(cfg.state_dir / CACHE_NAME)
         self.log = CallLog(cfg.state_dir / LOG_NAME)
         self.max_attempts = max_attempts
@@ -531,7 +531,7 @@ class JevClient:
         self._throttle_lock = threading.Lock()
         self._next_start = 0.0
 
-    def __enter__(self) -> JevClient:
+    def __enter__(self) -> DeciderClient:
         return self
 
     def __exit__(self, *exc) -> None:
@@ -555,17 +555,17 @@ class JevClient:
             answer, call = hit
             return RelationResult(existing.finding_id, new.finding_id, answer["winner"],
                                   answer["probabilities"], answer["confidence"], call)
-        state = jev_prompts.relation_state(existing.state(), new.state())
+        state = decider_prompts.relation_state(existing.state(), new.state())
 
         def parse(response) -> dict:
-            got = response.choices.get(jev_prompts.RELATION_KEY)
-            if got is None or got.choice not in jev_prompts.RELATION_OPTIONS:
-                raise ValueError(f"no usable {jev_prompts.RELATION_KEY!r} choice in the response")
+            got = response.choices.get(decider_prompts.RELATION_KEY)
+            if got is None or got.choice not in decider_prompts.RELATION_OPTIONS:
+                raise ValueError(f"no usable {decider_prompts.RELATION_KEY!r} choice in the response")
             return {"winner": got.choice, "probabilities": dict(got.probabilities),
                     "confidence": got.confidence}
 
         answer, call = self._ask("relation", key, ids, state,
-                                 jev_prompts.relation_questions(self.settings.relation_question), parse)
+                                 decider_prompts.relation_questions(self.settings.relation_question), parse)
         return RelationResult(existing.finding_id, new.finding_id, answer["winner"],
                               answer["probabilities"], answer["confidence"], call)
 
@@ -578,24 +578,24 @@ class JevClient:
         if hit is not None:
             answer, call = hit
             return RevisionResult(new.finding_id, answer["noul"], call)
-        state = jev_prompts.revision_state(new.state())
+        state = decider_prompts.revision_state(new.state())
 
         def parse(response) -> dict:
-            got = response.nouls.get(jev_prompts.REVISION_KEY)
+            got = response.nouls.get(decider_prompts.REVISION_KEY)
             if got is None:
-                raise ValueError(f"no {jev_prompts.REVISION_KEY!r} noul in the response")
+                raise ValueError(f"no {decider_prompts.REVISION_KEY!r} noul in the response")
             return {"noul": got.noul}
 
         answer, call = self._ask("revision", key, ids, state,
-                                 jev_prompts.revision_questions(self.settings.revision_question), parse)
+                                 decider_prompts.revision_questions(self.settings.revision_question), parse)
         return RevisionResult(new.finding_id, answer["noul"], call)
 
-    def ask_relations(self, pairs, workers: int = DEFAULT_WORKERS) -> list[RelationResult | JevUnavailable]:
+    def ask_relations(self, pairs, workers: int = DEFAULT_WORKERS) -> list[RelationResult | DeciderUnavailable]:
         """ask_relation over (existing, new) pairs on a worker pool; results in input order, a
-        failed pair as its JevUnavailable."""
+        failed pair as its DeciderUnavailable."""
         return self._parallel(lambda pair: self.ask_relation(*pair), pairs, workers)
 
-    def ask_revisions(self, findings, workers: int = DEFAULT_WORKERS) -> list[RevisionResult | JevUnavailable]:
+    def ask_revisions(self, findings, workers: int = DEFAULT_WORKERS) -> list[RevisionResult | DeciderUnavailable]:
         return self._parallel(self.ask_revision, findings, workers)
 
     # --- internals --------------------------------------------------------------------------
@@ -619,7 +619,7 @@ class JevClient:
         def one(item):
             try:
                 return fn(item)
-            except JevUnavailable as exc:
+            except DeciderUnavailable as exc:
                 return exc
 
         with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
@@ -635,7 +635,7 @@ class JevClient:
                         model=self.settings.model, retry=RetryPolicy(max_retries=0),
                         timeout=self.timeout, transport=self._transport)
                 except TypeSafeError as exc:
-                    raise JevUnavailable(f"could not create the Jev client: {self._key.scrub(str(exc))}") from None
+                    raise DeciderUnavailable(f"could not create the decider client: {self._key.scrub(str(exc))}") from None
             return self._client
 
     def _scrub(self, text: str) -> str:
@@ -677,8 +677,8 @@ class JevClient:
         except _Failed as failed:
             detail = self._scrub(f"{type(failed.error).__name__}: {failed.error}")
             self.log.write(self._record(kind, "error", ids, attempts=failed.attempts, error=detail))
-            raise JevUnavailable(f"Jev {kind} request failed after {failed.attempts} attempt(s): "
-                                 f"{detail}{_failure_hint(failed.error)}") from None
+            raise DeciderUnavailable(f"decider {kind} request failed after {failed.attempts} attempt(s): "
+                                     f"{detail}{_failure_hint(failed.error)}") from None
 
         raw = response.raw_http_response.json()
         usage = raw.get("usage") if isinstance(raw.get("usage"), dict) else {}
@@ -702,7 +702,7 @@ class JevClient:
             answer = parse(response)
         except ValueError as exc:
             self.log.write(self._record(kind, "bad_response", ids, **record, error=str(exc)))
-            raise JevUnavailable(f"Jev {kind} response unusable: {exc}") from None
+            raise DeciderUnavailable(f"decider {kind} response unusable: {exc}") from None
         self.log.write(self._record(kind, "ok", ids, **record))
         stored = {k: v for k, v in asdict(info).items() if k != "cached"}
         self.cache.put(key, info.served_model, answer, stored)
@@ -781,7 +781,7 @@ def cost_summary(cfg: Config) -> CostSummary:
     return summary
 
 
-# --- kblam jev-smoke -----------------------------------------------------------------------
+# --- kblam decider-smoke -------------------------------------------------------------------
 
 SMOKE_EXISTING = "The pump motor reaches steady output after 90 seconds of warm-up."
 SMOKE_NEW = "The pump motor output is steady after 90 seconds of warm-up."

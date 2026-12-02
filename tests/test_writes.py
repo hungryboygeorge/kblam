@@ -2,7 +2,7 @@
 
 `locked` is `.kblam/lock` plus journal recovery plus (for a mutating command) the root and registry
 refusal; `apply` writes a planned change in the SPEC's order and journals a change of more than one
-file. Everything here runs against the plain `kb` fixture: no source repository and no Jev.
+file. Everything here runs against the plain `kb` fixture: no source repository and no decider.
 """
 
 from __future__ import annotations

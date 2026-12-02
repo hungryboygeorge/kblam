@@ -100,7 +100,7 @@ class Config:
     lock_stale_seconds: float = 300.0
     reported_label: str = "reported"
     history_dirs: tuple[str, ...] = ("history",)
-    jev: dict = field(default_factory=dict)
+    decider: dict = field(default_factory=dict)
     topics: tuple[str, ...] = ()
     verbatim_blockquotes: bool = False
     scope_separator: str = "/"
@@ -196,6 +196,12 @@ def load_config(root: Path | None = None, cwd: Path | None = None) -> Config:
         reason = exc.strerror if isinstance(exc, OSError) else "not UTF-8 text"
         raise ConfigError(f"cannot read {repo_root / CONFIG_NAME}: {reason}") from exc
 
+    if "jev" in raw:
+        raise ConfigError(
+            f"{CONFIG_NAME}: the [jev] table was renamed to [decider], and [jev.thresholds] to "
+            f"[decider.thresholds]. Rename it; kblam no longer reads the old names."
+        )
+
     kb_raw = raw.get("kb", {})
     allowed = (*DEFAULT_KB, *OPTIONAL_KB)
     unknown = sorted(set(kb_raw) - set(allowed))
@@ -242,7 +248,7 @@ def load_config(root: Path | None = None, cwd: Path | None = None) -> Config:
         lock_stale_seconds=float(kb["lock_stale_seconds"]),
         reported_label=kb["reported_label"],
         history_dirs=tuple(d.strip("/") for d in kb["history_dirs"]),
-        jev=raw.get("jev", {}),
+        decider=raw.get("decider", {}),
         topics=tuple(kb["topics"]),
         verbatim_blockquotes=kb["verbatim_blockquotes"],
         scope_separator=kb["scope_separator"],

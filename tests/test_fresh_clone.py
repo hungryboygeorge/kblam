@@ -1,8 +1,8 @@
 """SPEC §8 item 3, "A new clone": a clone has the committed findings but no .kblam/, so no tree.hash. The
-Stop hook then runs only the deterministic rules and never asks Jev; `kblam validate --record`, or the
-bootstrap of a put, ack or index, records the tree without asking Jev and marks every finding as accepted
+Stop hook then runs only the deterministic rules and never asks the decision model; `kblam validate --record`, or the
+bootstrap of a put, ack or index, records the tree without asking the decider and marks every finding as accepted
 from the repository, which `kblam audit` checks later. Real `git clone`s under tmp_path, isolated from
-system and global git config; Jev is the fake transport from test_check, and nothing touches the network."""
+system and global git config; the decider is the fake transport from test_check, and nothing touches the network."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pytest
 
 from kblam import cli
 from kblam.finding import fingerprint
-from kblam.jev import CACHE_NAME, PairCache
+from kblam.decider import CACHE_NAME, PairCache
 from kblam.treehash import read_recorded, tree_digest_v2
 from kblam.view import load_view
 
@@ -31,7 +31,7 @@ def git(root, *args: str) -> None:
 
 @pytest.fixture
 def origin(hkb, monkeypatch):
-    """A repository whose committed KB holds two findings that Jev, if asked, would call one fact."""
+    """A repository whose committed KB holds two findings that the decider, if asked, would call one fact."""
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(hkb.root.parent / "gitconfig"))
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(hkb.root.parent))
@@ -57,9 +57,9 @@ def clone(origin) -> KB:
 
 
 @pytest.fixture
-def no_jev_check(monkeypatch):
+def no_decider_check(monkeypatch):
     def refuse(*args, **kwargs):
-        pytest.fail("the Stop hook ran the Jev check on a new clone")
+        pytest.fail("the Stop hook ran the decider check on a new clone")
 
     monkeypatch.setattr("kblam.review.check_findings", refuse)
 
@@ -76,7 +76,7 @@ def run(kb, capsys, *args: str) -> tuple[int, str]:
     return code, out + err
 
 
-def test_the_stop_hook_on_a_new_clone_validates_without_jev(origin, clone, monkeypatch, capsys, no_jev_check):
+def test_the_stop_hook_on_a_new_clone_validates_without_decider(origin, clone, monkeypatch, capsys, no_decider_check):
     assert not (clone.root / ".kblam").exists() and (clone.findings / "calibration" / "F-0001-motor.md").is_file()
     for event, extra in (("Stop", {}), ("SubagentStop", {"agent_id": "a1", "agent_type": "Explore"})):
         assert call(event, {**stop(clone, event=event), **extra}, monkeypatch, capsys) == (0, None, "")
@@ -84,13 +84,13 @@ def test_the_stop_hook_on_a_new_clone_validates_without_jev(origin, clone, monke
     assert not (clone.root / ".kblam").exists()  # nothing recorded: no tree.hash, no checked marks
 
 
-def test_validate_record_on_a_new_clone_accepts_the_findings_without_jev(origin, clone, monkeypatch, capsys):
+def test_validate_record_on_a_new_clone_accepts_the_findings_without_decider(origin, clone, monkeypatch, capsys):
     code, out = run(clone, capsys, "validate", "--record")
     assert code == 0, out
     assert "kblam validate: OK (2 findings); recorded .kblam/tree.hash for this tree" in out
-    assert ("kblam validate: there was no .kblam/tree.hash (a new clone, or .kblam/ was deleted), so Jev was not "
-            "asked: 2 finding(s) accepted from the repository as checked at their current fingerprints. kblam "
-            "audit checks them with Jev") in out
+    assert ("kblam validate: there was no .kblam/tree.hash (a new clone, or .kblam/ was deleted), so the decider "
+            "was not asked: 2 finding(s) accepted from the repository as checked at their current fingerprints. "
+            "kblam audit checks them with the decider") in out
     assert origin.fake.requests == []
     assert read_recorded(clone.cfg) == (2, clone.cfg.review_dir, tree_digest_v2(load_view(clone.cfg)))
     assert checked(clone, "F-0001") and checked(clone, "F-0002")
@@ -105,7 +105,7 @@ def test_validate_record_on_a_new_clone_accepts_the_findings_without_jev(origin,
 
 
 def test_a_second_validate_record_checks_what_changed_since(origin, clone, capsys):
-    """Once tree.hash exists, --record checks with Jev again: only the first one is a baseline."""
+    """Once tree.hash exists, --record checks with the decider again: only the first one is a baseline."""
     assert run(clone, capsys, "validate", "--record")[0] == 0
     clone.write("findings/tray/F-0003-tray.md", finding_text("F-0003", E2, topic="tray"))  # a git pull, say
     assert run(clone, capsys, "index")[0] == 0
@@ -127,7 +127,7 @@ def test_a_put_on_a_new_clone_records_the_baseline(origin, clone, capsys):
 
 
 def test_a_new_clone_of_a_failing_tree_is_blocked_and_recorded_only_once_clean(origin, monkeypatch, capsys,
-                                                                               no_jev_check):
+                                                                               no_decider_check):
     """A tree committed with --no-verify can fail the rules: the clone's Stop hook blocks on them, and
     neither a bootstrap nor validate --record records it until it is clean."""
     origin.write("findings/calibration/notes.md", "scratch\n")  # K8

@@ -51,7 +51,7 @@ def test_record_command_families_refuse_tracked_state_before_reading_or_writing_
 def test_task_and_allocation_receipt_use_v2_with_the_configured_scope_separator(kb):
     config = kb.root / "kblam.toml"
     kb.write("kblam.toml", config.read_text(encoding="utf-8").replace(
-        "[jev]", 'scope_separator = ":"\n[jev]', 1))
+        "[decider]", 'scope_separator = ":"\n[decider]', 1))
     kb.add("F-0001", "tray", CLAIM, scope="[MX-100:MX-200]")
     finding = load_view(kb.cfg).findings[0]
 

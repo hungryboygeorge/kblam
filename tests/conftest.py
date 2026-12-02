@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from kblam import jev_prompts
+from kblam import decider_prompts
 from kblam.config import Config, load_config
 from kblam.finding import yaml_rt
 from kblam.rules import errors, validate
@@ -33,11 +33,11 @@ labels = ["observed", "decoded", "inferred", "unknown"]
 scopes = ["MX-200", "MX-100", "any"]
 """
 
-# The [jev] section the fixtures add, last in the file: `""` forces BM25 (SPEC §6.1). Embeddings are
+# The [decider] section the fixtures add, last in the file: `""` forces BM25 (SPEC §6.1). Embeddings are
 # exercised in test_embed.py, against a fake ollama; no test may reach a real one, which may be
 # running on this machine and would otherwise make candidate selection depend on it.
 NO_EMBEDDINGS = """\
-[jev]
+[decider]
 embedding_model = ""
 """
 
@@ -46,19 +46,19 @@ TEMPLATE_TOML = (ASSETS / "kblam.toml").read_text(encoding="utf-8")
 
 
 def _template_prompt_toml() -> str:
-    """The [jev.prompt] tables of the installed template: the fixtures carry the default wording, as
+    """The [decider.prompt] tables of the installed template: the fixtures carry the default wording, as
     a project does after `kblam init`. Sliced by header so the template can order them freely."""
     lines = TEMPLATE_TOML.splitlines(keepends=True)
-    start = next(i for i, line in enumerate(lines) if line.startswith("[jev.prompt"))
+    start = next(i for i, line in enumerate(lines) if line.startswith("[decider.prompt"))
     end = next((i for i in range(start + 1, len(lines))
-                if lines[i].startswith("[") and not lines[i].startswith("[jev.prompt")), len(lines))
+                if lines[i].startswith("[") and not lines[i].startswith("[decider.prompt")), len(lines))
     return "".join(lines[start:end])
 
 
 PROMPT_TOML = _template_prompt_toml()
-# The id of that default wording: what [jev.thresholds] records and the fixtures calibrate against.
-DEFAULT_PROMPT_ID = jev_prompts.prompt_id(
-    *jev_prompts.load_questions(tomllib.loads(TEMPLATE_TOML)["jev"]["prompt"]))
+# The id of that default wording: what [decider.thresholds] records and the fixtures calibrate against.
+DEFAULT_PROMPT_ID = decider_prompts.prompt_id(
+    *decider_prompts.load_questions(tomllib.loads(TEMPLATE_TOML)["decider"]["prompt"]))
 
 SOURCE_TEXT = """\
 Line one of the capture log.
@@ -145,7 +145,7 @@ class KB:
 
 @pytest.fixture(autouse=True)
 def home(tmp_path_factory, monkeypatch) -> Path:
-    """A scratch home directory for every test: the default [jev] key_file is ~/kblam/jev!.txt, and no
+    """A scratch home directory for every test: the default [decider] key_file is ~/kblam/jev!.txt, and no
     test may read the real one. Path.expanduser uses USERPROFILE on Windows and HOME elsewhere."""
     directory = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(directory))

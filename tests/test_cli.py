@@ -53,7 +53,7 @@ def test_cli_without_config_explains(tmp_path, monkeypatch, capsys):
 
 
 def test_cli_prompt_id_prints_the_configs_prompt_id(kb, capsys):
-    """`kblam prompt-id`: the id of this project's wording, what [jev.thresholds] must record."""
+    """`kblam prompt-id`: the id of this project's wording, what [decider.thresholds] must record."""
     assert main(["--root", str(kb.root), "prompt-id"]) == 0
     assert capsys.readouterr().out.splitlines()[0] == f"kblam prompt-id: {DEFAULT_PROMPT_ID}"
 

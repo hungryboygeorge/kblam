@@ -1,5 +1,5 @@
 """M6.10 `kblam items` (SPEC §7, §6.4, §10.7): the open items, the rejected items whose finding went in
-reworded (with the `closed_fp` put records), and the per-verdict counts behind recalibration. Jev is the fake
+reworded (with the `closed_fp` put records), and the per-verdict counts behind recalibration. The decider is the fake
 transport from test_check; nothing here touches the network."""
 
 from __future__ import annotations
@@ -47,8 +47,8 @@ def test_items_lists_every_open_item_reconciled_against_the_tree(kb, capsys):
              existing_fp=fp1, status="open"),
         item(2, "rejected", "same_fact", new_id="F-0003", new_fp="00000000000c", existing_id="F-0001",
              existing_fp=fp1, status="open"),  # its finding is staged: never in the tree, still open
-        ReviewItem("U-00000003", "unchecked", "open", "F-0001", fp1, message="Jev could not answer 1 question(s)",
-                   created="t"),
+        ReviewItem("U-00000003", "unchecked", "open", "F-0001", fp1,
+                   message="The decider could not answer 1 question(s)", created="t"),
     ]
     stale = item(4, "review", "same_fact", new_id="F-0002", new_fp=fp2, existing_id="F-0001",
                  existing_fp="00000000000d", status="open")  # F-0001 changed since: reconciled away
@@ -203,7 +203,7 @@ def test_items_stats_counts_each_verdict_and_applies_the_recalibration_rule(jkb,
         item(499, "review", "restates_and_extends", new_id="F-0001", new_fp="00000000000c", existing_id=None,
              existing_fp=None, status="open"),                     # F-0001 changed: reconciled, closed otherwise
         *closed_items(500, 30, 15, "review", "low_confidence"),    # 50% is not above 50%
-        *closed_items(600, 25, 25, "review", "quantity_conflict"),  # code, not Jev: not counted
+        *closed_items(600, 25, 25, "review", "quantity_conflict"),  # code, not the decider: not counted
         ReviewItem("U-00000001", "unchecked", "closed", "F-0001", fp1, created="t", closed="t",
                    close_reason="checked"),
     ])
@@ -246,7 +246,7 @@ def test_items_stats_leaves_a_disabled_verdict_unjudged(jkb, capsys):
     assert run(jkb, "items", "--stats") == 0
     out = capsys.readouterr().out.splitlines()
     assert out[5] == ("  low_confidence (disabled): rejected items 0 closed (0 distinct, 0 otherwise), review items "
-                      "25 closed (25 distinct, 0 otherwise); disabled in [jev.thresholds], so no bar applies")
+                      "25 closed (25 distinct, 0 otherwise); disabled in [decider.thresholds], so no bar applies")
     assert out[6] == "kblam items --stats: no verdict is due for recalibration"
 
 

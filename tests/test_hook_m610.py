@@ -1,7 +1,7 @@
 """M6.10 in `kblam hook` (SPEC §8 items 2 and 3): the adjudicator gate on kblam resolve and kblam rm, the
 denial of a shell removal of a finding, the protection of kblam.resolutions.jsonl, and the Stop hook on a
-tree with no tree.hash (a new clone), which runs the deterministic rules and never asks Jev. Jev is the
-fake transport from test_check; nothing here touches the network."""
+tree with no tree.hash (a new clone), which runs the deterministic rules and never asks the decider. The
+decider is the fake transport from test_check; nothing here touches the network."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pytest
 
 from kblam import hook
 from kblam.finding import FILENAME_RE, fingerprint
-from kblam.jev import CACHE_NAME, PairCache
+from kblam.decider import CACHE_NAME, PairCache
 from kblam.store import put
 from kblam.treehash import read_recorded
 from kblam.view import load_view
@@ -131,10 +131,10 @@ def test_gate_passes_other_commands(akb, monkeypatch, capsys, command):
 
 
 def test_the_gate_and_the_removal_check_stay_on_the_fast_path(akb):
-    """PreToolUse runs on every shell command: the new checks import neither the CLI nor the Jev client."""
+    """PreToolUse runs on every shell command: the new checks import neither the CLI nor the decider client."""
     akb.add("F-0001", "motor", E1)
     probe = ("import json, sys; from kblam.entry import main; code = main(['hook', 'PreToolUse']); "
-             "print(json.dumps([code, 'kblam.cli' in sys.modules, 'kblam.jev' in sys.modules, "
+             "print(json.dumps([code, 'kblam.cli' in sys.modules, 'kblam.decider' in sys.modules, "
              "'kblam.finding' in sys.modules]))")
     payload = json.dumps(shell(akb, f"{RM} && rm -rf findings/calibration", "researcher"))
     done = subprocess.run([sys.executable, "-c", probe], input=payload, capture_output=True, text=True,
@@ -247,7 +247,7 @@ def test_removing_a_finding_and_kblam_state_gets_both_sentences(rkb, monkeypatch
 
 
 RESOLUTIONS_TAIL = ("kblam.resolutions.jsonl records the adjudicator's resolutions, and only kblam resolve writes "
-                    "it: the adjudicator closes an item Jev misread with kblam resolve <item-id> --distinct "
+                    "it: the adjudicator closes an item the decider misread with kblam resolve <item-id> --distinct "
                     "\"<reason>\", and any other agent sends the item ID to the coordinator or librarian. "
                     f"{POINTER}")
 
@@ -296,10 +296,10 @@ def checked(kb, finding_id: str) -> bool:
 
 
 @pytest.fixture
-def no_jev_check(monkeypatch):
-    """Fails the test if the Stop hook runs the Jev check."""
+def no_decider_check(monkeypatch):
+    """Fails the test if the Stop hook runs the decider check."""
     def refuse(*args, **kwargs):
-        pytest.fail("the Stop hook ran the Jev check on a tree with no tree.hash")
+        pytest.fail("the Stop hook ran the decider check on a tree with no tree.hash")
 
     monkeypatch.setattr("kblam.review.check_findings", refuse)
 
@@ -313,9 +313,9 @@ def stop_input(kb, event: str) -> dict:
 
 @pytest.mark.parametrize("event", ["Stop", "SubagentStop"])
 def test_stop_without_tree_hash_runs_only_the_rules_and_is_silent_when_clean(hkb, monkeypatch, capsys,
-                                                                             no_jev_check, event):
+                                                                             no_decider_check, event):
     hkb.add("F-0001", "motor", E1)
-    hkb.add("F-0002", "drift", N)                 # never checked; Jev would call it a restatement
+    hkb.add("F-0002", "drift", N)                 # never checked; the decider would call it a restatement
     hkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
     (hkb.root / ".kblam" / "tree.hash").unlink()  # as in a new clone
     assert call(event, stop_input(hkb, event), monkeypatch, capsys) == (0, None, "")
@@ -325,7 +325,7 @@ def test_stop_without_tree_hash_runs_only_the_rules_and_is_silent_when_clean(hkb
     assert not (hkb.root / ".kblam" / "stop-block").exists()
 
 
-def test_stop_without_tree_hash_blocks_on_rules_and_open_items(hkb, monkeypatch, capsys, no_jev_check):
+def test_stop_without_tree_hash_blocks_on_rules_and_open_items(hkb, monkeypatch, capsys, no_decider_check):
     hkb.add("F-0001", "motor", E1)
     hkb.fake.relations[(E1, N)] = ("restates_and_extends", 0.60, 0.70)
     assert put(hkb.cfg, stage(hkb, "F-0002", "drift", N), client_factory=hkb.factory).review  # an open item
@@ -343,7 +343,7 @@ def test_stop_without_tree_hash_blocks_on_rules_and_open_items(hkb, monkeypatch,
     assert read_recorded(hkb.cfg) is None
 
 
-def test_stop_without_tree_hash_or_kb_root_stays_silent(kb, monkeypatch, capsys, no_jev_check):
+def test_stop_without_tree_hash_or_kb_root_stays_silent(kb, monkeypatch, capsys, no_decider_check):
     (kb.root / ".kblam" / "tree.hash").unlink()
     for path in sorted(kb.findings.rglob("*"), reverse=True):
         path.unlink() if path.is_file() else path.rmdir()
@@ -351,7 +351,7 @@ def test_stop_without_tree_hash_or_kb_root_stays_silent(kb, monkeypatch, capsys,
     assert call("Stop", stop(kb), monkeypatch, capsys) == (0, None, "")
 
 
-def test_a_finding_written_by_hand_on_a_new_clone_is_still_blocked(hkb, monkeypatch, capsys, no_jev_check):
+def test_a_finding_written_by_hand_on_a_new_clone_is_still_blocked(hkb, monkeypatch, capsys, no_decider_check):
     """No tree.hash does not mean anything goes: a finding written outside put fails K7 (INDEX.md)."""
     hkb.add("F-0001", "motor", E1)
     (hkb.root / ".kblam" / "tree.hash").unlink()

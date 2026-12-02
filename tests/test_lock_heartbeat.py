@@ -24,7 +24,7 @@ STALE = 0.5  # lock_stale_seconds: the heartbeat refreshes every STALE/4
 
 
 def set_lock_config(kb, **values) -> None:
-    # the lock keys are [kb]'s, so they go before the fixtures' [jev] section
+    # the lock keys are [kb]'s, so they go before the fixtures' [decider] section
     kb.write("kblam.toml",
              KBLAM_TOML + "".join(f"{k} = {v}\n" for k, v in values.items()) + NO_EMBEDDINGS + PROMPT_TOML)
 

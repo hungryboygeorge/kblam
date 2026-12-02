@@ -1,7 +1,7 @@
-"""M6.10 identity of what Jev is asked (SPEC §6.2, §6.4, §6.5, §9): one prompt id per question, what
-[jev.thresholds] records (a legacy combined prompt_id is still accepted while it is current), `kblam
+"""M6.10 identity of what the decider is asked (SPEC §6.2, §6.4, §6.5, §9): one prompt id per question, what
+[decider.thresholds] records (a legacy combined prompt_id is still accepted while it is current), `kblam
 prompt-id`, a prompt mismatch demoting only the verdicts of the question whose wording changed, and the
-pair cache keyed by each question's own id and the sides' state hashes. Jev is the fake of
+pair cache keyed by each question's own id and the sides' state hashes. The scripted decider comes from
 test_check.py; nothing here touches the network."""
 
 from __future__ import annotations
@@ -15,17 +15,17 @@ from contextlib import closing
 
 import pytest
 
-from kblam import cli, jev, jev_prompts
+from kblam import cli, decider, decider_prompts
 from kblam.check import parse_policy
 from kblam.config import ConfigError
 from kblam.finding import Finding
-from kblam.jev import PairCache, Side
+from kblam.decider import PairCache, Side
 from kblam.store import edit_finding
 from kblam.view import load_view
 
 from conftest import DEFAULT_PROMPT_ID, KBLAM_TOML, NO_EMBEDDINGS, PROMPT_TOML, TEMPLATE_TOML
 from test_check import E1, N, THRESHOLDS, do_put, jkb, kinds, run, stage  # noqa: F401 (jkb is a fixture)
-from test_jev import JEV_TOML, SERVED
+from test_decider import DECIDER_TOML, SERVED
 
 RELATION_ID = "6d79e4e0e409"   # SPEC §6.2: the ids of the shipped default wording
 REVISION_ID = "d9a34c823fe3"
@@ -44,38 +44,38 @@ def canonical_hash(payload) -> str:
 
 
 def per_question(relation: str = RELATION_ID, revision: str = REVISION_ID) -> str:
-    """test_check's [jev.thresholds] with each question's own id in place of the combined prompt_id."""
+    """test_check's [decider.thresholds] with each question's own id in place of the combined prompt_id."""
     legacy = f'prompt_id = "{DEFAULT_PROMPT_ID}"\n'
     assert legacy in THRESHOLDS
     return THRESHOLDS.replace(legacy, f'relation_prompt_id = "{relation}"\nrevision_prompt_id = "{revision}"\n')
 
 
 def configure(kb, thresholds: str, prompt: str = PROMPT_TOML) -> None:
-    kb.write("kblam.toml", KBLAM_TOML + NO_EMBEDDINGS + JEV_TOML + thresholds + prompt)
+    kb.write("kblam.toml", KBLAM_TOML + NO_EMBEDDINGS + DECIDER_TOML + thresholds + prompt)
 
 
 # --- the ids -------------------------------------------------------------------------------------
 
 
 def test_each_question_of_the_shipped_default_has_its_own_id():
-    relation, revision = jev_prompts.load_questions(tomllib.loads(TEMPLATE_TOML)["jev"]["prompt"])
-    shape = jev_prompts.SHAPE_VERSION
-    assert jev_prompts.relation_prompt_id(relation) == canonical_hash({"shape": shape, "relation": relation}) \
+    relation, revision = decider_prompts.load_questions(tomllib.loads(TEMPLATE_TOML)["decider"]["prompt"])
+    shape = decider_prompts.SHAPE_VERSION
+    assert decider_prompts.relation_prompt_id(relation) == canonical_hash({"shape": shape, "relation": relation}) \
         == RELATION_ID
-    assert jev_prompts.revision_prompt_id(revision) == canonical_hash({"shape": shape, "revision": revision}) \
+    assert decider_prompts.revision_prompt_id(revision) == canonical_hash({"shape": shape, "revision": revision}) \
         == REVISION_ID
-    assert jev_prompts.prompt_id(relation, revision) == COMBINED_ID == DEFAULT_PROMPT_ID  # the combined id stays
+    assert decider_prompts.prompt_id(relation, revision) == COMBINED_ID == DEFAULT_PROMPT_ID  # the combined id stays
 
 
 def test_the_template_records_each_questions_id_instead_of_prompt_id():
-    recorded = tomllib.loads(TEMPLATE_TOML)["jev"]["thresholds"]
+    recorded = tomllib.loads(TEMPLATE_TOML)["decider"]["thresholds"]
     assert "prompt_id" not in recorded
     policy = parse_policy(recorded)
     assert (policy.prompt_id, policy.relation_prompt_id, policy.revision_prompt_id) == (None, RELATION_ID, REVISION_ID)
 
 
-def test_jev_settings_expose_all_three_ids(kb):
-    settings = jev.jev_settings(kb.cfg)
+def test_decider_settings_expose_all_three_ids(kb):
+    settings = decider.decider_settings(kb.cfg)
     assert (settings.prompt_id, settings.relation_prompt_id, settings.revision_prompt_id) == \
            (COMBINED_ID, RELATION_ID, REVISION_ID)
 
@@ -83,7 +83,7 @@ def test_jev_settings_expose_all_three_ids(kb):
 def test_editing_one_question_changes_only_its_own_id(kb, monkeypatch):
     def ids(prompt: str = PROMPT_TOML) -> tuple[str, str, str]:
         configure(kb, "", prompt)
-        settings = jev.jev_settings(kb.cfg)
+        settings = decider.decider_settings(kb.cfg)
         return settings.prompt_id, settings.relation_prompt_id, settings.revision_prompt_id
 
     assert RELATION_TEXT in PROMPT_TOML and REVISION_TEXT in PROMPT_TOML  # the edits below must bite
@@ -91,7 +91,7 @@ def test_editing_one_question_changes_only_its_own_id(kb, monkeypatch):
     assert combined != COMBINED_ID and relation != RELATION_ID and revision == REVISION_ID
     combined, relation, revision = ids(PROMPT_TOML.replace(REVISION_TEXT, "The claim states a fact directly."))
     assert combined != COMBINED_ID and relation == RELATION_ID and revision != REVISION_ID
-    monkeypatch.setattr(jev_prompts, "SHAPE_VERSION", 2)  # a state shape belongs to both questions
+    monkeypatch.setattr(decider_prompts, "SHAPE_VERSION", 2)  # a state shape belongs to both questions
     combined, relation, revision = ids()
     assert combined != COMBINED_ID and relation != RELATION_ID and revision != REVISION_ID
 
@@ -103,7 +103,7 @@ def test_prompt_id_prints_the_combined_id_then_each_questions(kb, capsys):
                                        f"revision: {REVISION_ID}\n")
 
 
-# --- [jev.thresholds] --------------------------------------------------------------------------------
+# --- [decider.thresholds] --------------------------------------------------------------------------------
 
 FACT = {"p": 0.69, "confidence": 0.61, "mode": "reject"}
 REVISION = {"noul": 0.75, "mode": "reject"}
@@ -131,22 +131,22 @@ def test_only_the_ids_of_the_questions_an_enabled_verdict_reads_are_required():
 @pytest.mark.parametrize("thresholds, message", [
     ({"served_model": SERVED, "prompt_id": COMBINED_ID, "relation_prompt_id": RELATION_ID,
       "revision_prompt_id": REVISION_ID, "same_fact": FACT},
-     "[jev.thresholds] records both prompt_id and relation_prompt_id and revision_prompt_id"),
+     "[decider.thresholds] records both prompt_id and relation_prompt_id and revision_prompt_id"),
     ({"prompt_id": COMBINED_ID, "revision_prompt_id": REVISION_ID},  # both styles, even with nothing enabled
-     "[jev.thresholds] records both prompt_id and revision_prompt_id"),
+     "[decider.thresholds] records both prompt_id and revision_prompt_id"),
     ({"served_model": SERVED, "revision_prompt_id": REVISION_ID, "same_fact": FACT, "revision": REVISION},
-     "[jev.thresholds] relation_prompt_id must be the id of the prompt's relation question these thresholds were "
+     "[decider.thresholds] relation_prompt_id must be the id of the prompt's relation question these thresholds were "
      "calibrated on, as kblam prompt-id prints it (its \"relation:\" line), e.g. \"6d79e4e0e409\""),
     ({"served_model": SERVED, "relation_prompt_id": RELATION_ID, "revision": REVISION},
-     "[jev.thresholds] revision_prompt_id must be the id of the prompt's revision question"),
+     "[decider.thresholds] revision_prompt_id must be the id of the prompt's revision question"),
     ({"served_model": SERVED, "revision_prompt_id": REVISION_ID, "low_confidence_review": 0.3},  # reads the relation
-     "[jev.thresholds] relation_prompt_id must be"),
+     "[decider.thresholds] relation_prompt_id must be"),
     ({"served_model": SERVED, "relation_prompt_id": "", "same_fact": FACT},
-     "[jev.thresholds] relation_prompt_id must be"),
+     "[decider.thresholds] relation_prompt_id must be"),
     ({"served_model": SERVED, "prompt_id": 7, "revision": REVISION},
-     "[jev.thresholds] prompt_id must be the id of the prompt"),
+     "[decider.thresholds] prompt_id must be the id of the prompt"),
     ({"relation_prompt_id": RELATION_ID, "same_fact": FACT},
-     "[jev.thresholds] served_model must name the served model"),
+     "[decider.thresholds] served_model must name the served model"),
 ])
 def test_bad_prompt_ids_are_config_errors_naming_the_key(thresholds, message):
     with pytest.raises(ConfigError, match=re.escape(message)):
@@ -182,10 +182,10 @@ def test_a_mismatch_demotes_only_the_verdicts_of_what_differs(jkb, thresholds, s
     if named is None:
         assert warning is None
         return
-    assert warning.startswith(f"the [jev.thresholds] in kblam.toml were calibrated on {SERVED}, but this check "
+    assert warning.startswith(f"the [decider.thresholds] in kblam.toml were calibrated on {SERVED}, but this check "
                               f"used {named}. ")
     if expected == BOTH_REVIEW:
-        assert "No Jev verdict of this check rejects: every one that fires is a review item." in warning
+        assert "No decider verdict of this check rejects: every one that fires is a review item." in warning
     elif expected[0][1] == "review":
         assert ("No verdict of the relation question (same_fact, cannot_both_be_true, restates_and_extends) "
                 "rejects: every one that fires is a review item. The revision question's thresholds still "
@@ -195,7 +195,7 @@ def test_a_mismatch_demotes_only_the_verdicts_of_what_differs(jkb, thresholds, s
         assert ("No revision verdict rejects: one that fires is a review item. The relation question's "
                 "thresholds still apply.") in warning
         assert "relation prompt" not in warning
-    assert warning.endswith("Re-calibrate (SPEC §10) and update [jev.thresholds]")
+    assert warning.endswith("Re-calibrate (SPEC §10) and update [decider.thresholds]")
 
 
 def test_the_warning_is_printed_naming_what_differs(jkb, capsys):
@@ -203,7 +203,7 @@ def test_the_warning_is_printed_naming_what_differs(jkb, capsys):
     jkb.fake.nouls[N] = 0.9
     assert run(jkb, "put", str(stage(jkb, "F-0001", "drift", N))) == 0  # the demoted revision verdict reviews
     out = capsys.readouterr().out
-    assert f"kblam put: WARNING: the [jev.thresholds] in kblam.toml were calibrated on {SERVED}, but this check " \
+    assert f"kblam put: WARNING: the [decider.thresholds] in kblam.toml were calibrated on {SERVED}, but this check " \
            f"used revision prompt {REVISION_ID} (thresholds: {OTHER_ID})" in out
 
 
@@ -225,14 +225,14 @@ def finding(claim: str, **meta) -> Finding:
 def test_a_state_hash_is_the_hash_of_the_side_as_sent():
     side = Side.of(finding("The motor  reaches\nsteady output."), "/")
     state = {"claim": "The motor reaches steady output.", "scope": ["MX-200", "MX-100"]}
-    assert side.state() == state and side.state_hash == jev_prompts.state_hash(state) == canonical_hash(state)
-    # an edit Jev does not see keeps it (the fingerprint follows the evidence and the quantities)
+    assert side.state() == state and side.state_hash == decider_prompts.state_hash(state) == canonical_hash(state)
+    # an edit the decider does not see keeps it (the fingerprint follows the evidence and the quantities)
     for unseen in ({"evidence": ["evidence/b/"]}, {"quantities": [{"name": "q", "value": 1}]},
                    {"label": "inferred"}, {"title": "Another title"}):
         assert Side.of(finding("The motor reaches steady output.", **unseen), "/").state_hash == side.state_hash
     assert Side.of(finding("The motor reaches steady output.", evidence=["evidence/b/"]), "/").fingerprint \
         != side.fingerprint
-    # one Jev sees changes it, a reordered scope included: the state is hashed exactly as it is sent
+    # one the decider sees changes it, a reordered scope included: the state is hashed exactly as it is sent
     for seen in (finding("The motor reaches steady output quickly."), finding(side.claim, scope=["MX-200"]),
                  finding(side.claim, scope=["MX-100", "MX-200"])):
         assert Side.of(seen, "/").state_hash != side.state_hash
@@ -269,7 +269,7 @@ def test_each_questions_answers_are_cached_under_its_own_id(jkb):
     assert run(jkb, "check", "F-0002") == 0 and asked() == (2, 2)  # and now the revision answer is
 
 
-def test_an_edit_jev_does_not_see_asks_nothing_but_is_checked_at_its_new_fingerprint(jkb):
+def test_an_edit_decider_does_not_see_asks_nothing_but_is_checked_at_its_new_fingerprint(jkb):
     jkb.add("F-0001", "motor", E1)
     first = do_put(jkb, stage(jkb, "F-0002", "drift", N))
     assert first.ok
@@ -309,7 +309,7 @@ def test_rows_keyed_by_fingerprints_no_longer_match_and_are_kept(jkb):
             "input_tokens": 700, "output_tokens": 8, "cost": 0.00003, "latency_s": 0.5, "attempts": 1,
             "generation_id": "gen-old", "provider": "Liquid"}
     same_fact = {"winner": "same_fact", "confidence": 0.91,
-                 "probabilities": {o: (0.93 if o == "same_fact" else 0.0175) for o in jev_prompts.RELATION_OPTIONS}}
+                 "probabilities": {o: (0.93 if o == "same_fact" else 0.0175) for o in decider_prompts.RELATION_OPTIONS}}
     old = [(SERVED, COMBINED_ID, "relation", existing.fingerprint, new.fingerprint),
            (SERVED, COMBINED_ID, "revision", "", new.fingerprint)]
     cache.put(old[0], SERVED, same_fact, call)

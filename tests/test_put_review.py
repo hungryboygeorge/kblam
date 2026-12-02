@@ -5,7 +5,7 @@ A finding put blocks on K1-K11 as before, on K14 only for an affected excerpt th
 did not already have affected, and never on K13 or K15. It reports the tasks and uses it makes stale,
 the K14 errors it keeps and the errors that did not refuse. Confirmed challenges and uses are written
 into the review root as record files (review_write is another unit's) and read back by load_view.
-Offline: the Jev thresholds of the fixtures enable no verdict.
+Offline: the decider thresholds of the fixtures enable no verdict.
 """
 
 from __future__ import annotations

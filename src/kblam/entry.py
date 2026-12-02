@@ -2,7 +2,7 @@
 
 `kblam hook <event>` runs on every Write, Edit and Bash call an agent makes, and `kblam opencode-hook`
 runs on every OpenCode permission, tool and idle event, so both are dispatched without importing the
-rest of the CLI (the Jev client alone takes about 0.2 s to import). Every other command goes to
+rest of the CLI (the decider client alone takes about 0.2 s to import). Every other command goes to
 kblam.cli.
 """
 

@@ -113,7 +113,7 @@ Order, and the traps
   stages and puts by hand: `stage_challenge`, `put`, `decide`.
 - Records installed by hand (`kb.add`, or a record file written directly) leave the review INDEX.md
   and tree.hash stale: call `accept_tree` before the next validating command.
-- Everything runs in process and offline: the fixture KBs enable no Jev verdict, so no request
+- Everything runs in process and offline: the fixture KBs enable no decider verdict, so no request
   leaves the machine. `frozen_today` pins `created` and a decision's `date` at TODAY (2026-09-28),
   which exact byte assertions need.
 - Constants: `TRACE` (the source path as records write it), `TRACE_PATH`, `TRACE_TEXT`, `SOURCE_REPO`,

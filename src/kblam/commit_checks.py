@@ -15,7 +15,7 @@ and a person's approval of kblam.toml (approval.py), it checks the commit itself
   that repository's, and is exempt; for one inside a nested repository elsewhere, git add would stage
   nothing, so the warning names [kb] evidence_roots instead.
 - The kblam.resolutions.jsonl the commit holds must parse.
-- The Jev checks since the last commit that ran on the BM25 fallback are named in one line: their
+- The decider checks since the last commit that ran on the BM25 fallback are named in one line: their
   similarity was not embedding-based, which the reviewer should know before trusting the verdicts.
 
 git runs from the repository root with the hook's environment, so it sees the index the commit is made

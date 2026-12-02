@@ -1,8 +1,8 @@
 """`kblam recheck`: run the findings' `check:` commands (SPEC §4, §7, §8.3; M6.10).
 
 A finding's optional `check:` names a command whose re-run reproduces its key number. The string is
-written by an agent, reaches every clone through `git pull`, and neither the K rules nor Jev look at
-it. So kblam runs one only here, never from a hook, `validate`, `put`, `check` or `audit`, and only
+written by an agent, reaches every clone through `git pull`, and neither the K rules nor the decider
+look at it. So kblam runs one only here, never from a hook, `validate`, `put`, `check` or `audit`, and only
 after it has been approved on this machine. An approval covers the finding ID, the command string
 exactly as written and the content of every repository file its arguments name, so a changed command
 or a changed script needs approving again.
@@ -23,7 +23,7 @@ nothing.
 
 A command is split into arguments by POSIX shell rules on every platform and run without a shell, so
 an approval is for exactly the program and arguments that run. It runs without the environment
-variable the Jev API key is read from. Its output goes to a new file that then replaces
+variable the OpenRouter API key is read from. Its output goes to a new file that then replaces
 `.kblam/recheck/<ID>.log`, and the log line is refused where `.kblam/recheck.jsonl` is a symbolic
 link, so a link placed there never redirects kblam's writes. Like `approve-config`, this keeps a
 command that someone else put into the knowledge base from running unseen; it is no defence against
@@ -54,7 +54,7 @@ from pathlib import Path
 from kblam.config import Config, ConfigError
 from kblam.finding import ID_RE, Finding, fingerprint
 from kblam.gitdir import kblam_git_dir
-from kblam.jev import DEFAULT_JEV, jev_settings
+from kblam.decider import DEFAULT_DECIDER, decider_settings
 from kblam.lock import kb_lock
 from kblam.store import atomic_write
 from kblam.view import load_view
@@ -451,17 +451,17 @@ def output_path(cfg: Config, finding_id: str) -> Path:
 
 
 def key_variable(cfg: Config) -> str:
-    """The environment variable the Jev API key is read from: `[jev] key_env`, which the per-machine
-    config may change, or its default when the settings do not load."""
+    """The environment variable the OpenRouter API key is read from: `[decider] key_env`, which the
+    per-machine config may change, or its default when the settings do not load."""
     try:
-        return jev_settings(cfg).key_env
+        return decider_settings(cfg).key_env
     except ConfigError:
-        return DEFAULT_JEV["key_env"]
+        return DEFAULT_DECIDER["key_env"]
 
 
 def check_environment(cfg: Config) -> dict[str, str]:
-    """os.environ without the variable the Jev API key is read from (SPEC §7, §8.3): a check: command is
-    code anyone who can push may have written, and the key is the user's."""
+    """os.environ without the variable the OpenRouter API key is read from (SPEC §7, §8.3): a check:
+    command is code anyone who can push may have written, and the key is the user's."""
     name = key_variable(cfg)
     if sys.platform == "win32":  # variable names are case-insensitive there
         return {k: v for k, v in os.environ.items() if k.upper() != name.upper()}
@@ -478,11 +478,11 @@ def check_state_paths(cfg: Config) -> None:
 
 
 def run_check(cfg: Config, check: Check, *, rerun: str) -> Outcome:
-    """Run an approved check from the repository root, with stdin closed and without the Jev key's
-    variable. Its stdout and stderr go to a new file that then replaces .kblam/recheck/<ID>.log, so a link
-    at that name is replaced, never written through. Past recheck_timeout_seconds it is killed with every
-    process it started. `rerun` is the command this run is -- the same selection -- for a refusal that
-    stops it here to name."""
+    """Run an approved check from the repository root, with stdin closed and without the OpenRouter
+    key's variable. Its stdout and stderr go to a new file that then replaces .kblam/recheck/<ID>.log, so
+    a link at that name is replaced, never written through. Past recheck_timeout_seconds it is killed with
+    every process it started. `rerun` is the command this run is -- the same selection -- for a refusal
+    that stops it here to name."""
     target = output_path(cfg, check.finding_id)
     check_state_paths(cfg)
     target.parent.mkdir(parents=True, exist_ok=True)

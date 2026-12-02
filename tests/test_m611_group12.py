@@ -11,7 +11,7 @@ watched around every command:
   its Git state, symlinks recorded by their target and never followed). A refusal or a read-only
   command must leave it identical; a write must change exactly the paths the test names.
 
-Offline and deterministic: `_today` is pinned and no fixture enables a Jev verdict.
+Offline and deterministic: `_today` is pinned and no fixture enables a decider verdict.
 
 The canonical key of SPEC §5.2.2 is what every spelling of one path must give: `\\`, `./`, a doubled
 `/`, case on Windows and a symlink alias all key to the one source, so K14 (Acceptance 2) applies to

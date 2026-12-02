@@ -170,7 +170,7 @@ def initialize(kb, source_repo):
 
 
 # These are writes to either root, the registry or tree.hash. Staging-only new/edit commands and
-# Jev state commands are not mutations of those domains (writes.py's shared frame).
+# decider state commands are not mutations of those domains (writes.py's shared frame).
 ROOT_MUTATIONS = [
     ("finding-put", ["put", "FINDING_STAGE"]),
     ("record-put", ["put", "SC_STAGE"]),
@@ -200,7 +200,7 @@ def test_format_2_root_change_refuses_every_mutation(kb, source_repo, monkeypatc
     reviewer-b; other commands have no --by) exits 1 with the exact root-change refusal.
     finding put changes only .kblam/pairs.sqlite; both validate --record variants change only
     .kblam/pairs.sqlite and .kblam/review.jsonl; every other mutation changes none (D47/D50:
-    Jev check work precedes the lock). Neither root, the registry nor tree.hash changes.
+    decider check work precedes the lock). Neither root, the registry nor tree.hash changes.
     init prints only its header and kept config before refusing. validate afterwards exits 1
     with K13 root-change and missing source-challenge-0001 diagnostics; changes none. Source unchanged per call.
     """
@@ -261,7 +261,7 @@ def test_root_without_records_is_accepted_by_validate_record(kb, source_repo, ha
     After kblam.toml's root changes to research-notes with format-2, format-1 or no tree.hash,
     validate (no actor) exits 0/OK (0 findings), changes none. validate --record (no actor)
     exits 0/OK with recorded .kblam/tree.hash for this tree; changes exactly .kblam/tree.hash,
-    .kblam/pairs.sqlite and .kblam/review.jsonl (empty Jev check state). With a missing marker,
+    .kblam/pairs.sqlite and .kblam/review.jsonl (empty decider check state). With a missing marker,
     the automatic findings-only baseline instead omits review.jsonl and announces the accepted
     repository findings. The format-2 line records research-notes. Final validate exits 0/OK and changes none.
     No registry or record is created; source unchanged per call. No unvalidated change is accepted.
@@ -277,8 +277,8 @@ def test_root_without_records_is_accepted_by_validate_record(kb, source_repo, ha
     if hash_format == "missing":
         changed.remove(".kblam/review.jsonl")
         out += ("kblam validate: there was no .kblam/tree.hash (a new clone, or .kblam/ was deleted), so "
-                "Jev was not asked: 0 finding(s) accepted from the repository as checked at their current "
-                "fingerprints. kblam audit checks them with Jev\n")
+                "the decider was not asked: 0 finding(s) accepted from the repository as checked at their current "
+                "fingerprints. kblam audit checks them with the decider\n")
     call(kb, source_repo, ["validate", "--record"], changed=changed, out=out)
     assert treehash.read_recorded(kb.cfg) == (2, "research-notes", treehash.tree_digest_v2(load_view(kb.cfg)))
     assert m.registry(kb) is None
@@ -383,34 +383,34 @@ def legacy_hash(kb, digest=None):
     return data
 
 
-def old_jev_state(kb):
+def old_decider_state(kb):
     items = [ReviewItem("R-1a2b3c4d", "review", "open", "F-0001", "0badf00d0000", "F-0002", "0badf00d0000",
                         "same_fact", "new", 0.9, 0.9, None, "the two state one fact", "2026-09-28T00:00:00Z"),
-             ReviewItem("U-5e6f7a8b", "unchecked", "open", "F-0001", "0badf00d0000", message="Jev was away",
+             ReviewItem("U-5e6f7a8b", "unchecked", "open", "F-0001", "0badf00d0000", message="The decider was away",
                         created="2026-09-28T00:00:00Z")]
     kb.write(".kblam/review.jsonl", "".join(json.dumps(asdict(item), sort_keys=True) + "\n" for item in items))
     kb.write(".kblam/pairs.sqlite", b"pair cache bytes")
     kb.write(".kblam/calls.jsonl", b'{"status": "cache_hit"}\n')
 
 
-def test_matching_clean_format_1_migrates_without_rewriting_findings_or_jev_state(fresh_repo):
+def test_matching_clean_format_1_migrates_without_rewriting_findings_or_decider_state(fresh_repo):
     """Acceptance 7: init from a fresh repo/clean source exits 0/created, changing kblam.toml,
     findings/INDEX.md, research-review/INDEX.md, .gitattributes, .gitignore,
     .claude/rules/kblam-findings.md, .claude/skills/kblam-write/SKILL.md, .claude/settings.json,
     CLAUDE.md, .git/hooks/pre-commit, .kblam/tree.hash. Start the upgrade with no records, one
-    valid finding (including a K10 quote), unchanged source, stale open R-/U- items and Jev caches,
+    valid finding (including a K10 quote), unchanged source, stale open R-/U- items and decider caches,
     no review root/index yet, and a matching format-1 digest. validate (no actor) exits 0/OK
     (1 findings), changes none. init --update exits 0, says created research-review/INDEX.md
     and updated .kblam/tree.hash (migrated to format 2), changes exactly research-review/INDEX.md
     and .kblam/tree.hash. A repeated init --update exits 0/all unchanged, changes none. validate
     after both calls exits 0/OK (1 findings), changes none. Finding text/citations, items and
-    Jev cache/log bytes remain exact; no recategorisation, no source writes, no state loss.
+    decider cache/log bytes remain exact; no recategorisation, no source writes, no state loss.
     """
     kb, source_repo = fresh_repo
     initialize(kb, source_repo)
     kb.write("evidence/2026-09-22-ratio/README.md", "manifest\n")
     finding = m.quoting_finding(kb, "F-0001", source_repo, "2-2", scope="[any]")
-    old_jev_state(kb)
+    old_decider_state(kb)
     (kb.root / REVIEW_INDEX).unlink()
     (kb.root / "research-review").rmdir()  # a pre-feature KB has no review root yet
     legacy_hash(kb)
@@ -479,7 +479,7 @@ def test_validate_record_explicitly_migrates_a_clean_legacy_hash(kb, source_repo
     research-review/challenges/source-challenge-0001.yaml, research-review/INDEX.md, .kblam/review-ids,
     .kblam/tree.hash and staged removal). Then set a format-1 digest not matching the tree.
     validate --record (no actor) exits 0/OK, recorded .kblam/tree.hash; changes
-    .kblam/tree.hash to format 2 plus .kblam/pairs.sqlite and .kblam/review.jsonl (empty Jev
+    .kblam/tree.hash to format 2 plus .kblam/pairs.sqlite and .kblam/review.jsonl (empty decider
     check state) after validation. Final validate exits 0/OK (0 findings),
     changes none. It is an explicit clean-tree acceptance, not a silent upgrade; source unchanged.
     """
@@ -501,13 +501,13 @@ def test_missing_hash_with_records_is_bootstrapped_by_every_write(fresh_repo):
     put exits 0/destination, changes research-review/challenges/source-challenge-0001.yaml,
     research-review/INDEX.md, .kblam/review-ids, .kblam/tree.hash and staged removal. With
     open source-challenge-0001/current source the full deterministic validation is clean, so each time
-    tree.hash is removed the next write records it again, asking Jev nothing: init --update
+    tree.hash is removed the next write records it again, asking the decider nothing: init --update
     exits 0/created tree.hash and changes it and .kblam/pairs.sqlite (the accepted-from-the-
     repository marks, none here); index and review index exit 0/wrote the index and
     .kblam/tree.hash, with no warning, and change only tree.hash; challenge new --by reviewer-a exits 0/path for source-challenge-0002 and its
     put exits 0/destination, changing research-review/challenges/source-challenge-0002.yaml,
     research-review/INDEX.md, .kblam/review-ids, .kblam/tree.hash and staged removal;
-    validate --record exits 0/OK recorded and says Jev was not asked, changing only tree.hash.
+    validate --record exits 0/OK recorded and says the decider was not asked, changing only tree.hash.
     Each recorded tree.hash is format 2 for the tree as it is, the registry holds exactly the
     records present, and validate after each step is clean/read-only. Actors omitted where
     commands have no --by. Source unchanged per call.
@@ -539,7 +539,7 @@ def test_missing_hash_with_records_is_bootstrapped_by_every_write(fresh_repo):
     (kb.root / TREE_HASH).unlink()
     call(kb, source_repo, ["validate", "--record"], changed={TREE_HASH},
          out="kblam validate: OK (0 findings); recorded .kblam/tree.hash for this tree\n"
-             "kblam validate: there was no .kblam/tree.hash (a new clone, or .kblam/ was deleted), so Jev was "
-             "not asked: 0 finding(s) accepted from the repository as checked at their current fingerprints. "
-             "kblam audit checks them with Jev\n")
+             "kblam validate: there was no .kblam/tree.hash (a new clone, or .kblam/ was deleted), so the decider "
+             "was not asked: 0 finding(s) accepted from the repository as checked at their current fingerprints. "
+             "kblam audit checks them with the decider\n")
     recorded()

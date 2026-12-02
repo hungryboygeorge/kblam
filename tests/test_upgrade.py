@@ -17,7 +17,7 @@ import pytest
 import m611_helpers as m
 from kblam import review
 from kblam.finding import fingerprint, fingerprint_v1, parse_finding
-from kblam.jev import CACHE_NAME, PairCache, Side, jev_settings
+from kblam.decider import CACHE_NAME, PairCache, Side, decider_settings
 from kblam.lock import kb_lock
 from kblam.review import ReviewItem, load_items, save_items
 from kblam.store import edit_finding, put
@@ -25,7 +25,7 @@ from kblam.treehash import read_recorded, tree_digest, tree_digest_v2
 from kblam.view import load_view
 
 from conftest import DEFAULT_PROMPT_ID, KBLAM_TOML, NO_EMBEDDINGS, PROMPT_TOML, finding_text, record_text
-from test_bootstrap_records import (QUESTION, bootstraps_as_named, no_jev_check,  # noqa: F401 (a fixture)
+from test_bootstrap_records import (QUESTION, bootstraps_as_named, no_decider_check,  # noqa: F401 (a fixture)
                                     unbootstrapped, unrecorded)
 from test_check import E1, E2, N, THRESHOLDS, jkb, run, set_config  # noqa: F401 (jkb is a fixture)
 from test_hook import call, stop
@@ -242,7 +242,7 @@ def test_upgrade_leaves_tree_hash_stale_after_a_change_outside_kblam(kb, capsys,
     assert read_recorded(kb.cfg) == recorded
 
 
-def test_upgrade_on_a_clone_with_records_records_nothing_and_says_what_to_do(kb, no_jev_check):
+def test_upgrade_on_a_clone_with_records_records_nothing_and_says_what_to_do(kb, no_decider_check):
     """The old stamp fails K1 before the upgrade and the tree is clean after it, but upgrade writes no
     registry, so with records present it does not bootstrap. D49: kblam validate passes, and kblam
     validate --record bootstraps."""
@@ -254,7 +254,7 @@ def test_upgrade_on_a_clone_with_records_records_nothing_and_says_what_to_do(kb,
         "claim-task", "claim-task-0001", finding="F-0001", claim_fingerprint=v2_of(kb, "F-0001"),
         base_file_sha256=hashlib.sha256(sensor.read_bytes()).hexdigest()))
     m.accept_tree(kb)
-    shutil.rmtree(kb.root / ".kblam")                       # a clone: no tree.hash, registry or Jev state
+    shutil.rmtree(kb.root / ".kblam")                       # a clone: no tree.hash, registry or decider state
     assert m.validate(kb).code == 1
 
     upgraded = m.kblam(kb, "upgrade")
@@ -271,14 +271,14 @@ def test_upgrade_on_a_clone_with_records_records_nothing_and_says_what_to_do(kb,
     assert m.registry(kb) == ["claim-task-0001"]
 
 
-def test_upgrade_on_a_clone_without_records_records_nothing_and_says_what_to_do(kb, no_jev_check):
+def test_upgrade_on_a_clone_without_records_records_nothing_and_says_what_to_do(kb, no_decider_check):
     """The old stamp fails K1 before the upgrade, so the bootstrap's validation fails and nothing is
     recorded; the upgrade fixes the stamp. D49: kblam validate passes, and kblam validate --record
     bootstraps."""
     kb.add("F-0001", "sensor", CLAIM_A)
     current = v1_of(kb, "F-0001")
     kb.add("F-0002", "motor", CLAIM_B, topic="motor", extra=f"depends_on:\n  F-0001: {current}\n")
-    shutil.rmtree(kb.root / ".kblam")                       # a clone: no tree.hash or Jev state
+    shutil.rmtree(kb.root / ".kblam")                       # a clone: no tree.hash or decider state
     assert m.validate(kb).code == 1
 
     upgraded = m.kblam(kb, "upgrade")
@@ -381,7 +381,7 @@ def test_upgrade_keeps_the_later_open_line_when_a_re_key_gives_two_the_same_id(k
     assert "whose finding changed since it was raised" not in out
 
 
-def test_after_upgrade_checked_marks_and_cached_answers_ask_jev_nothing_again(jkb, capsys):
+def test_after_upgrade_checked_marks_and_cached_answers_ask_decider_nothing_again(jkb, capsys):
     """The state of an old kblam is simulated from a real check: its marks and answers re-keyed as the
     kblam before M6.10 keyed them (v1 fingerprints, the combined prompt id)."""
     jkb.add("F-0001", "motor", E1)
@@ -393,7 +393,7 @@ def test_after_upgrade_checked_marks_and_cached_answers_ask_jev_nothing_again(jk
     assert asked > 0
     view = load_view(jkb.cfg)
     by_state = {Side.of(f, "/").state_hash: f for f in view.findings}
-    settings = jev_settings(jkb.cfg)
+    settings = decider_settings(jkb.cfg)
     with closing(sqlite3.connect(cache_path(jkb))) as conn, conn:
         for finding in view.findings:
             conn.execute("UPDATE checked SET fp = ? WHERE finding_id = ?", (fingerprint_v1(finding), finding.file_id))
@@ -408,7 +408,7 @@ def test_after_upgrade_checked_marks_and_cached_answers_ask_jev_nothing_again(jk
     assert run(jkb, "upgrade") == 0
     out = capsys.readouterr().out
     assert "carried 3 checked mark(s) over to v2 fingerprints" in out
-    assert f"re-keyed {len(rows)} cached Jev answer(s) by state hash" in out
+    assert f"re-keyed {len(rows)} cached decider answer(s) by state hash" in out
     assert (f"relation_prompt_id = \"{settings.relation_prompt_id}\" and revision_prompt_id = "
             f"\"{settings.revision_prompt_id}\"") in out  # the fixture's thresholds record prompt_id
     assert run(jkb, "check") == 0
@@ -433,8 +433,8 @@ def test_upgrade_gives_no_ids_to_record_when_prompt_id_is_another_wordings(jkb, 
     capsys.readouterr()
     assert run(jkb, "upgrade") == 0
     out = capsys.readouterr().out
-    assert (f"records prompt_id 0123456789ab, but the id of the current wording in [jev.prompt] is {DEFAULT_PROMPT_ID}: "
-            f"the thresholds were calibrated on other wording") in out
+    assert (f"records prompt_id 0123456789ab, but the id of the current wording in [decider.prompt] is "
+            f"{DEFAULT_PROMPT_ID}: the thresholds were calibrated on other wording") in out
     assert "relation_prompt_id" not in out and "nothing to upgrade" not in out
 
 

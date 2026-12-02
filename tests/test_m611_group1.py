@@ -5,7 +5,7 @@ the whole outcome of every command it runs: the exit status, the complete stdout
 command changed (whole-tree snapshots from `m611_helpers.tree`/`changed`, taken around each command, so a
 stray write by any of them fails the test that ran it), the `validate` result afterwards and, for every
 feature command that reads the source, that `source_repo.snapshot()` is equal before and after. Offline
-and deterministic: the frozen date pins `created` and decision dates, the fixture KBs enable no Jev
+and deterministic: the frozen date pins `created` and decision dates, the fixture KBs enable no decider
 verdict, and the sources are nested Git repositories under `tmp_path`.
 """
 

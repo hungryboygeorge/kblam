@@ -1,5 +1,5 @@
 """M5: candidate selection, quantity comparison, the §6.4 decision policy in put, and the review
-workflow (review.jsonl, check, check --pending, audit, resolve, validate). Jev is a fake transport
+workflow (review.jsonl, check, check --pending, audit, resolve, validate). The decider is a fake transport
 answering by claim text; nothing here touches the network except the opt-in live test."""
 
 from __future__ import annotations
@@ -13,22 +13,22 @@ from datetime import datetime, timezone
 import httpx2
 import pytest
 
-from kblam import cli, jev_prompts, review, writes
+from kblam import cli, decider_prompts, review, writes
 from kblam.check import CheckResult, Similarity, Verdict, parse_policy, scopes_overlap, select_candidates, tokens
 from kblam.config import RESOLUTIONS_NAME, ConfigError
-from kblam.jev import JevClient
+from kblam.decider import DeciderClient
 from kblam.review import ReviewItem, load_items
 from kblam.store import edit_finding, put
 from kblam.treehash import read_recorded
 from kblam.view import load_view
 
 from conftest import DEFAULT_PROMPT_ID, KBLAM_TOML, NO_EMBEDDINGS, PROMPT_TOML, finding_text
-from test_jev import JEV_TOML, KEY, SERVED
+from test_decider import DECIDER_TOML, KEY, SERVED
 from test_rm_renumber import commit_all, git, needs_git, no_outer_git  # noqa: F401 (no_outer_git: fixture)
 
 # The fixtures' prompt is the template's default (PROMPT_TOML), so its thresholds carry that id.
 THRESHOLDS = """
-[jev.thresholds]
+[decider.thresholds]
 served_model = "liquid/d1.3-ultra-20261130"
 prompt_id = "PROMPT_ID"
 same_fact            = { p = 0.67, confidence = 0.59, mode = "reject" }
@@ -43,7 +43,7 @@ E2 = "The media tray reports its type through two contact pins read at load time
 N = "Motor speed stops drifting once a minute and a half of warm-up has passed."
 
 
-class ScriptedJev:
+class ScriptedDecider:
     """Answers by claim text: `relations[(existing claim, new claim)] = (winner, p, confidence)` and
     `nouls[claim]`; anything else is `unrelated` at 0.9 / 0.9 and noul 0.05."""
 
@@ -67,8 +67,8 @@ class ScriptedJev:
             if question["type"] == "choice":
                 pair = (state["existing"]["claim"], state["new"]["claim"])
                 winner, p, confidence = self.relations.get(pair, ("unrelated", 0.9, 0.9))
-                rest = (1 - p) / (len(jev_prompts.RELATION_OPTIONS) - 1)
-                probabilities = {o: (p if o == winner else rest) for o in jev_prompts.RELATION_OPTIONS}
+                rest = (1 - p) / (len(decider_prompts.RELATION_OPTIONS) - 1)
+                probabilities = {o: (p if o == winner else rest) for o in decider_prompts.RELATION_OPTIONS}
                 answers[name] = {"type": "choice", "choice": winner, "confidence": confidence,
                                  "probabilities": probabilities}
             else:
@@ -85,17 +85,17 @@ class ScriptedJev:
         return [b["state"]["new"]["claim"] for b in self.requests if "existing" not in b["state"]]
 
 
-def set_config(kb, thresholds: str = THRESHOLDS, jev_extra: str = "") -> None:
-    kb.write("kblam.toml", KBLAM_TOML + NO_EMBEDDINGS + JEV_TOML + jev_extra + thresholds + PROMPT_TOML)
+def set_config(kb, thresholds: str = THRESHOLDS, decider_extra: str = "") -> None:
+    kb.write("kblam.toml", KBLAM_TOML + NO_EMBEDDINGS + DECIDER_TOML + decider_extra + thresholds + PROMPT_TOML)
 
 
 @pytest.fixture
 def jkb(kb, monkeypatch):
     set_config(kb)
     monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
-    kb.fake = ScriptedJev()
-    kb.factory = lambda cfg: JevClient(cfg, transport=httpx2.MockTransport(kb.fake), sleep=lambda s: None)
-    monkeypatch.setattr(cli, "JevClient", kb.factory)
+    kb.fake = ScriptedDecider()
+    kb.factory = lambda cfg: DeciderClient(cfg, transport=httpx2.MockTransport(kb.fake), sleep=lambda s: None)
+    monkeypatch.setattr(cli, "DeciderClient", kb.factory)
     return kb
 
 
@@ -196,7 +196,7 @@ def test_reject_reports_every_verdict_and_leaves_findings_unchanged(jkb, capsys)
            f"this; edit F-0001" in out
     assert f"rejected {revision.id} revision F-0003 (noul 0.90): this reads as a correction" in out
     assert "review restates_and_extends F-0003 vs F-0002 (p 0.60, confidence 0.70): this restates F-0002" in out
-    assert "rejected F-0003 by the Jev check (2 reject verdict(s)); findings/ is unchanged" in out
+    assert "rejected F-0003 by the decider check (2 reject verdict(s)); findings/ is unchanged" in out
     assert jkb.snapshot() == before and read_recorded(jkb.cfg) == hash_before and staged.exists()
     # relation once per candidate pair, revision once per finding
     pairs = jkb.fake.relation_pairs()
@@ -245,12 +245,12 @@ def test_review_item_closes_when_a_fingerprint_changes(jkb, capsys):
     assert run(jkb, "validate") == 0
 
 
-def test_jev_unavailable_is_unchecked_until_check_pending(jkb, monkeypatch, capsys):
+def test_decider_unavailable_is_unchecked_until_check_pending(jkb, monkeypatch, capsys):
     jkb.add("F-0001", "motor", E1)
     monkeypatch.delenv("OPENROUTER_API_KEY")
     result = do_put(jkb, stage(jkb, "F-0002", "drift", N))
     assert result.ok and (jkb.findings / "calibration" / "F-0002-drift.md").is_file()  # accepted, not passed
-    assert result.unchecked is not None and "no Jev API key" in result.unchecked.message
+    assert result.unchecked is not None and "no decider API key" in result.unchecked.message
     assert run(jkb, "validate") == 1
     assert f"unchecked {result.unchecked.id} F-0002" in capsys.readouterr().out
 
@@ -271,15 +271,15 @@ def test_jev_unavailable_is_unchecked_until_check_pending(jkb, monkeypatch, caps
 def test_model_or_prompt_mismatch_turns_rejects_into_review(jkb, capsys, change):
     """Thresholds calibrated on another model, or on another prompt, reject nothing (SPEC §6.4)."""
     if change == "served":
-        jkb.fake.served = "typesafe/jev-1.13-20260917"
+        jkb.fake.served = "liquid/d1.2-20261116"
     else:
         set_config(jkb, THRESHOLDS.replace(DEFAULT_PROMPT_ID, "0123456789ab"))
     jkb.add("F-0001", "motor", E1)
     jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
     assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", N))) == 0
     out = capsys.readouterr().out
-    assert "WARNING: the [jev.thresholds] in kblam.toml were calibrated on liquid/d1.3-ultra-20261130" in out
-    assert "No Jev verdict of this check rejects" in out and "Re-calibrate (SPEC §10)" in out
+    assert "WARNING: the [decider.thresholds] in kblam.toml were calibrated on liquid/d1.3-ultra-20261130" in out
+    assert "No decider verdict of this check rejects" in out and "Re-calibrate (SPEC §10)" in out
     if change == "prompt":  # the warning names both ids: what the check used, and what it recorded
         assert f"prompt {DEFAULT_PROMPT_ID} (thresholds: 0123456789ab)" in out
     item, = load_items(jkb.cfg)
@@ -303,7 +303,7 @@ def configure_reported(kb, *, enabled: bool = True) -> None:
     toml = REPORTED_LABELS_TOML
     if not enabled:
         toml = toml.replace("[kb]\n", '[kb]\nreported_label = ""\n')
-    kb.write("kblam.toml", toml + NO_EMBEDDINGS + JEV_TOML + THRESHOLDS + PROMPT_TOML)
+    kb.write("kblam.toml", toml + NO_EMBEDDINGS + DECIDER_TOML + THRESHOLDS + PROMPT_TOML)
     kb.write("history/topic-findings.md", HISTORY_TEXT)
 
 
@@ -464,7 +464,7 @@ def test_adding_a_link_closes_the_item_and_the_cache_answers_the_recheck(jkb, ca
                       encoding="utf-8", newline="\n")
     assert run(jkb, "put", str(staged)) == 0
     out = capsys.readouterr().out
-    assert len(jkb.fake.requests) == asked  # the pair's cached answer: no new Jev request
+    assert len(jkb.fake.requests) == asked  # the pair's cached answer: no new decider request
     assert (f"kblam put: not raised: {NOT_RAISED_RESTATES}, because F-0002 lists F-0001 in depends_on, so it "
             f"is meant to build on F-0001. It closed {item_id}, which an earlier check raised. The "
             f"contradiction and same-fact checks still ran; nothing to do.") in out
@@ -508,7 +508,7 @@ def test_a_resolved_and_linked_pair_is_printed_once_as_not_raised(jkb, capsys):
     assert "because F-0002 lists F-0001 in depends_on" in out
 
 
-# --- §6.4 rejected items: a put the Jev check refused ---------------------------------------------
+# --- §6.4 rejected items: a put the decider check refused ---------------------------------------------
 
 
 def rejected(kb) -> list:
@@ -852,15 +852,15 @@ def quantity(name: str, value, unit: str = "ratio") -> str:
     return f"quantities:\n  - {{name: {name}, value: {value}, unit: \"{unit}\"}}\n"
 
 
-def test_quantity_conflict_rejects_without_jev(kb, capsys):
+def test_quantity_conflict_rejects_without_decider(kb, capsys):
     kb.add("F-0001", "motor", E1, extra=quantity("Curve  Ratio", 1.0017))
     staged = stage(kb, "F-0002", "drift", N, extra=quantity("curve ratio", 1.0020))
     assert run(kb, "put", str(staged)) == 4
     captured = capsys.readouterr()
     assert ("reject quantity_conflict F-0002 vs F-0001: F-0001 gives curve ratio = 1.0017 ratio and this "
             "finding gives 1.002 ratio; rewrite F-0001 in place") in captured.out
-    assert "enables no Jev verdict, so Jev was not asked" in captured.err
-    assert staged.exists() and load_items(kb.cfg) == []  # §6.3 is code, not Jev: nothing is recorded
+    assert "enables no decider verdict, so the decider was not asked" in captured.err
+    assert staged.exists() and load_items(kb.cfg) == []  # §6.3 is code, not the decider: nothing is recorded
 
 
 def test_quantity_units_tolerance_and_scope(jkb):
@@ -871,7 +871,7 @@ def test_quantity_units_tolerance_and_scope(jkb):
     other_scope = do_put(jkb, stage(jkb, "F-0002", "drift", N, scope="[MX-100]",
                                     extra=quantity("curve ratio", 2.0)))
     assert other_scope.ok
-    set_config(jkb, jev_extra="quantity_rel_tolerance = 0.001\n")
+    set_config(jkb, decider_extra="quantity_rel_tolerance = 0.001\n")
     close = do_put(jkb, stage(jkb, "F-0003", "near", E2, extra=quantity("curve ratio", 1.0020)))
     assert close.ok and kinds(close) == []
 
@@ -882,7 +882,7 @@ def test_quantity_conflict_reaches_a_finding_that_is_not_a_candidate(jkb):
     result = do_put(jkb, stage(jkb, "F-0002", "drift", N, title="Motor drift", evidence=NEW_EVIDENCE,
                                extra=quantity("curve ratio", 1.5)))
     assert kinds(result) == [("quantity_conflict", "reject")]
-    assert jkb.fake.relation_pairs() == []  # not a candidate, so Jev was not asked about the pair
+    assert jkb.fake.relation_pairs() == []  # not a candidate, so the decider was not asked about the pair
     other_scope = do_put(jkb, stage(jkb, "F-0002", "drift", N, title="Motor drift", evidence=NEW_EVIDENCE,
                                     scope="[MX-100]", extra=quantity("curve ratio", 1.5)))
     assert other_scope.ok and kinds(other_scope) == []
@@ -912,7 +912,7 @@ def test_validate_record_checks_changed_findings_first(jkb, capsys):
     jkb.add("F-0001", "motor", E1)
     jkb.add("F-0002", "drift", N)  # written outside put: never checked
     jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
-    # A stale tree.hash, not none: with none, --record accepts the tree without Jev (test_fresh_clone.py).
+    # A stale tree.hash, not none: with none, --record accepts the tree without the decider (test_fresh_clone.py).
     (jkb.root / ".kblam" / "tree.hash").write_text("stale\n", encoding="ascii")
     assert run(jkb, "validate", "--record") == 1
     out = capsys.readouterr().out
@@ -938,17 +938,17 @@ def test_check_rejects_bad_arguments(jkb, capsys):
 
 
 def test_fixture_thresholds_are_accepted(jkb):
-    set_config(jkb, jev_extra='max_candidates = 30\nquantity_rel_tolerance = 0.0\nworkers = 6\n')
-    policy = parse_policy(JevClient(jkb.cfg).settings.thresholds)
+    set_config(jkb, decider_extra='max_candidates = 30\nquantity_rel_tolerance = 0.0\nworkers = 6\n')
+    policy = parse_policy(DeciderClient(jkb.cfg).settings.thresholds)
     assert policy.verdicts["same_fact"].p == 0.67 and policy.verdicts["revision"].noul == 0.75
     assert policy.low_confidence_review == 0.49 and policy.served_model == SERVED
-    assert policy.prompt_id == DEFAULT_PROMPT_ID == JevClient(jkb.cfg).settings.prompt_id
+    assert policy.prompt_id == DEFAULT_PROMPT_ID == DeciderClient(jkb.cfg).settings.prompt_id
 
 
 @pytest.mark.parametrize("thresholds, message", [
     ({"served_model": SERVED, "prompt_id": DEFAULT_PROMPT_ID,
       "unrelated": {"p": 0.5, "confidence": 0.5, "mode": "reject"}},
-     "unknown [jev.thresholds] key(s) unrelated"),
+     "unknown [decider.thresholds] key(s) unrelated"),
     ({"served_model": SERVED, "prompt_id": DEFAULT_PROMPT_ID,
       "same_fact": {"p": 0.5, "confidence": 0.5, "mode": "block"}},
      "same_fact mode must be one of reject, review"),
@@ -959,8 +959,8 @@ def test_fixture_thresholds_are_accepted(jkb):
     ({"served_model": SERVED, "same_fact": {"p": 0.5, "confidence": 0.5, "mode": "reject"}},
      "prompt_id must be the id of the prompt"),
     ({"served_model": SERVED, "prompt_version": 2, "low_confidence_review": 1.5},
-     "[jev.thresholds] prompt_version is gone: the Jev questions now live in kblam.toml under "
-     "[jev.prompt.relation] and [jev.prompt.revision], and [jev.thresholds] carries relation_prompt_id and "
+     "[decider.thresholds] prompt_version is gone: the decider questions now live in kblam.toml under "
+     "[decider.prompt.relation] and [decider.prompt.revision], and [decider.thresholds] carries relation_prompt_id and "
      "revision_prompt_id"),
     ({"served_model": SERVED, "prompt_id": DEFAULT_PROMPT_ID, "low_confidence_review": 1.5},
      "low_confidence_review must be a number from 0 to 1"),
@@ -971,12 +971,12 @@ def test_bad_thresholds_are_config_errors(thresholds, message):
 
 
 def test_no_thresholds_means_no_requests(kb):
-    fake = ScriptedJev()
+    fake = ScriptedDecider()
     kb.add("F-0001", "motor", E1)
     result = put(kb.cfg, stage(kb, "F-0002", "drift", N),
-                 client_factory=lambda cfg: JevClient(cfg, transport=httpx2.MockTransport(fake)))
+                 client_factory=lambda cfg: DeciderClient(cfg, transport=httpx2.MockTransport(fake)))
     assert result.ok and result.unchecked is None and fake.requests == []
-    assert not result.check.jev_enabled
+    assert not result.check.decider_enabled
 
 
 # --- M6.12: review.jsonl is a log, a re-raised pair shows its history, and either direction closes ---
@@ -1070,7 +1070,7 @@ def test_a_closed_unchecked_item_is_kept_when_the_same_fingerprint_is_unchecked_
     moved = "The motor reaches steady output after 95 seconds of warm-up."
     assert run(jkb, "put", str(rewrite_claim(jkb, "F-0001", E1, moved))) == 0  # the pair needs a new answer
     monkeypatch.delenv("OPENROUTER_API_KEY")
-    assert run(jkb, "check", "F-0002") == 1  # Jev is unreachable again, at F-0002's same fingerprint
+    assert run(jkb, "check", "F-0002") == 1  # the decider is unreachable again, at F-0002's same fingerprint
     first, second = load_items(jkb.cfg)
     assert [(first.id, first.status, first.close_reason), (second.id, second.status)] == [
         (unchecked.id, "closed", "checked"), (unchecked.id, "open")]
@@ -1284,7 +1284,7 @@ def test_a_reaffirmed_pair_closes_and_a_later_re_raise_shows_the_reaffirmed_reas
 
 @needs_git
 def test_a_claim_edit_on_a_pair_resolved_distinct_puts_and_leaves_an_open_review_item(jkb, capsys):
-    """F5: the pair was resolved distinct at other state hashes, one claim changed, and Jev now says the
+    """F5: the pair was resolved distinct at other state hashes, one claim changed, and the decider now says the
     two cannot both be true. The put goes in and records an open review item (not a rejected one),
     showing the earlier reason; validate fails on it until an adjudicator settles it."""
     resolved_pair_in_git(jkb)
@@ -1456,8 +1456,8 @@ def test_a_knowledge_base_that_is_not_a_git_repository_says_so(jkb, capsys, monk
 # --- opt-in live test ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(not (os.environ.get("KBLAM_LIVE_JEV") and os.environ.get("OPENROUTER_API_KEY")),
-                    reason="live Jev test: set KBLAM_LIVE_JEV=1 and OPENROUTER_API_KEY (costs about $0.0001)")
+@pytest.mark.skipif(not (os.environ.get("KBLAM_LIVE_DECIDER") and os.environ.get("OPENROUTER_API_KEY")),
+                    reason="live decider test: set KBLAM_LIVE_DECIDER=1 and OPENROUTER_API_KEY (costs about $0.0001)")
 def test_live_put_check(kb):
     set_config(kb)
     kb.add("F-0001", "motor", E1)

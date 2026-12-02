@@ -102,14 +102,14 @@ def test_selection_overlaps_the_configured_wildcard_only(kb):
 
 
 def quantity_conflicts(kb, finding_id: str) -> list[str]:
-    """The IDs a check of `finding_id` reports a quantity conflict with. The fixture enables no Jev
-    verdict, so Jev is never asked. The findings share no token and no link, so none is a candidate or a
+    """The IDs a check of `finding_id` reports a quantity conflict with. The fixture enables no decider
+    verdict, so the decider is never asked. The findings share no token and no link, so none is a candidate or a
     different_scope pair: only §6.3's own loop over the KB compares them, by scope."""
     view = load_view(kb.cfg)
     finding = next(f for f in view.findings if f.file_id == finding_id)
     with Checker(kb.cfg) as checker:
         result = checker.check(view, finding, "check")
-    assert result.jev_enabled is False and result.different_scope == [] and result.over_budget == []
+    assert result.decider_enabled is False and result.different_scope == [] and result.over_budget == []
     return [v.existing_id for v in result.verdicts if v.verdict == "quantity_conflict"]
 
 

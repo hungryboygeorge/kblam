@@ -1,5 +1,5 @@
 """M6: `kblam hook` (PreToolUse deny, Stop/SubagentStop block), the skill pointer on every
-write-stopping message, and the installable files under src/kblam/assets/. Jev is the fake transport
+write-stopping message, and the installable files under src/kblam/assets/. The decider is the fake transport
 from test_check; nothing here touches the network."""
 
 from __future__ import annotations
@@ -33,8 +33,8 @@ def no_project_dir(monkeypatch):
 
 @pytest.fixture
 def hkb(jkb, monkeypatch):
-    """jkb, with the fake Jev also behind the Stop hook's check (it builds its client via kblam.check)."""
-    monkeypatch.setattr(check, "JevClient", jkb.factory)
+    """jkb, with the fake decider also behind the Stop hook's check (it builds its client via kblam.check)."""
+    monkeypatch.setattr(check, "DeciderClient", jkb.factory)
     return jkb
 
 
@@ -245,8 +245,8 @@ def test_shell_write_or_removal_in_kblam_state_is_denied(kb, monkeypatch, capsys
     assert " under .kblam/ denied. " in reason and reason.endswith(STATE_TAIL)
 
 
-CONFIG_TAIL = ("kblam.toml sets the rules kblam enforces and where kblam sends the Jev API key, so only a person "
-               f"changes it; ask the user to make the change you need. {POINTER}")
+CONFIG_TAIL = ("kblam.toml sets the rules kblam enforces and where kblam sends the decision model's API key, so "
+               f"only a person changes it; ask the user to make the change you need. {POINTER}")
 
 
 @pytest.mark.parametrize("name", ["Write", "Edit"])
@@ -314,9 +314,9 @@ def test_staging_writes_findings_removal_and_state_reads_pass(kb, monkeypatch, c
 
 
 def test_pre_tool_use_is_dispatched_without_the_cli(kb):
-    """The fast path: `kblam hook` does not import the CLI or the Jev client."""
+    """The fast path: `kblam hook` does not import the CLI or the decider client."""
     probe = ("import json, sys; from kblam.entry import main; code = main(['hook', 'PreToolUse']); "
-             "print(json.dumps([code, 'kblam.cli' in sys.modules, 'kblam.jev' in sys.modules]))")
+             "print(json.dumps([code, 'kblam.cli' in sys.modules, 'kblam.decider' in sys.modules]))")
     payload = json.dumps(tool(kb, "Write", file_path=str(kb.root / "src" / "a.py")))
     done = subprocess.run([sys.executable, "-c", probe], input=payload, capture_output=True, text=True,
                           check=True, env={k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"})
@@ -353,7 +353,7 @@ def test_shell_write_the_bash_parser_misses_is_caught_at_stop(hkb, monkeypatch, 
     reason = blocked(answer)
     assert code == 0 and "findings/ was changed outside kblam put" in reason
     assert "K7 findings/INDEX.md: INDEX.md differs" in reason
-    assert "review R-" in reason and "same_fact F-0002 vs F-0001" in reason  # Jev check ran on the change
+    assert "review R-" in reason and "same_fact F-0002 vs F-0001" in reason  # decider check ran on the change
     assert reason.endswith(POINTER)
 
 
@@ -461,16 +461,16 @@ def test_bad_kblam_toml_fails_open_with_a_note(kb, monkeypatch, capsys, content,
     assert answer["systemMessage"].endswith("; allowed")
 
 
-def test_a_forbidden_jev_setting_stops_the_stop_hook_check_with_a_note(kb, monkeypatch, capsys):
+def test_a_forbidden_decider_setting_stops_the_stop_hook_check_with_a_note(kb, monkeypatch, capsys):
     """kblam.toml may not choose which secret is the API key (SPEC §9): the Stop hook, which would
-    otherwise ask Jev for the changed tree, sends nothing and says why."""
+    otherwise ask the decider for the changed tree, sends nothing and says why."""
     kb.add("F-0001", "motor", E1)
     kb.write("kblam.toml", KBLAM_TOML + NO_EMBEDDINGS + 'key_env = "GITHUB_TOKEN"\n' + PROMPT_TOML)
     (kb.findings / "calibration" / "notes.md").write_text("scratch\n", encoding="utf-8")  # tree.hash is stale
     code, answer, _ = call("Stop", stop(kb), monkeypatch, capsys)
     assert code == 0 and set(answer) == {"systemMessage"}
     note = answer["systemMessage"]
-    assert "[jev] key_env must be 'OPENROUTER_API_KEY' here" in note and "~/kblam/config.toml" in note
+    assert "[decider] key_env must be 'OPENROUTER_API_KEY' here" in note and "~/kblam/config.toml" in note
     assert "unexpected" not in note and note.endswith("; allowed")
 
 
@@ -513,7 +513,7 @@ def test_put_k_rule_reject_names_the_skill(kb, capsys):
     assert capsys.readouterr().out.rstrip().endswith(POINTER)
 
 
-def test_put_jev_reject_names_the_skill(jkb, capsys):
+def test_put_decider_reject_names_the_skill(jkb, capsys):
     jkb.add("F-0001", "motor", E1)
     jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
     assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", N))) == 4

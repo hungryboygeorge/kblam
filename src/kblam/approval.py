@@ -96,7 +96,7 @@ def commit_problems(cfg: Config) -> list[str]:
     if is_approved(cfg, staged):
         return []
     return [f"this commit changes {CONFIG_NAME}, which sets the rules kblam enforces and where kblam sends the "
-            f"Jev API key, and no person has approved this version of it on this machine. A person reviews "
+            f"OpenRouter API key, and no person has approved this version of it on this machine. A person reviews "
             f"the change with kblam approve-config at a terminal, then commits again; an agent asks the user "
             f"to do that"]
 

@@ -3,7 +3,7 @@ format-2 tree.hash (SPEC §11 step 6, §12 M6.5 "As built" order, §5.2.6 "Recor
 "tree.hash, format 2" and "Upgrade", §12 M6.11 test group 9).
 
 Init runs in a fresh `git init` repository under tmp_path (the fixture is test_init's). Nothing here
-reaches Jev or the network: every validation is `rules.validate`, which asks no model. The hook check is
+reaches the decider or the network: every validation is `rules.validate`, which asks no model. The hook check is
 replaced, so no shell runs init's hook commands.
 """
 
@@ -97,10 +97,10 @@ def add_review_item(repo: Path, item: ReviewItem) -> None:
 
 
 def add_review_items(repo: Path) -> None:
-    """A review and an unchecked item, plus the Jev caches: state kblam never rewrites."""
+    """A review and an unchecked item, plus the decider caches: state kblam never rewrites."""
     items = [ReviewItem("R-1a2b3c4d", "review", "open", "F-0001", "0badf00d0000", "F-0002", "0badf00d0000",
                         "same_fact", "new", 0.9, 0.9, None, "the two state one fact", "2026-09-28T00:00:00Z"),
-             ReviewItem("U-5e6f7a8b", "unchecked", "open", "F-0001", "0badf00d0000", message="Jev was away",
+             ReviewItem("U-5e6f7a8b", "unchecked", "open", "F-0001", "0badf00d0000", message="The decider was away",
                         created="2026-09-28T00:00:00Z")]
     text = "".join(json.dumps(asdict(item), sort_keys=True) + "\n" for item in items)
     (repo / ".kblam").mkdir(exist_ok=True)
@@ -252,7 +252,7 @@ def test_a_matched_format_2_tree_hash_records_inits_own_writes(repo, capsys, no_
 
 
 def test_a_format_1_tree_hash_migrates_when_the_findings_tree_matches(repo, capsys, no_hook_check):
-    """SPEC §5.2.6 "Upgrade": format 2 only from a matching findings tree and a clean validation, and Jev
+    """SPEC §5.2.6 "Upgrade": format 2 only from a matching findings tree and a clean validation, and decider
     state, `R-`/`U-` items and finding text are untouched."""
     assert kblam_init(capsys)[0] == 0
     kb = ensure_kb(repo)

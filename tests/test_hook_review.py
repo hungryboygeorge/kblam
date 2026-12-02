@@ -51,7 +51,7 @@ def custom(kb):
 
 @pytest.fixture
 def review_kb(request):
-    """test_hook's `hkb`: the KB with the fake Jev also behind the Stop hook's check. It is reached by
+    """test_hook's `hkb`: the KB with the fake decider also behind the Stop hook's check. It is reached by
     name, because ruff reads an imported fixture used as a test parameter as a redefinition (F811)."""
     return request.getfixturevalue("hkb")
 
@@ -383,8 +383,8 @@ def test_removals_follow_the_configured_root(custom, monkeypatch, capsys):
 
 def test_pre_tool_use_on_a_review_path_imports_only_the_hook_code(kb):
     """SPEC §8: a PreToolUse call imports only the hook code, and validating a review path needs none
-    of the validator, the Jev client or the record modules."""
-    banned = ("kblam.check", "kblam.cli", "kblam.jev", "kblam.k13", "kblam.k14", "kblam.k15", "kblam.records",
+    of the validator, the decider client or the record modules."""
+    banned = ("kblam.check", "kblam.cli", "kblam.decider", "kblam.k13", "kblam.k14", "kblam.k15", "kblam.records",
               "kblam.review", "kblam.review_stage", "kblam.review_write", "kblam.rules", "kblam.store",
               "kblam.treehash", "kblam.view")
     probe = ("import json, sys; from kblam.entry import main; code = main(['hook', 'PreToolUse']); "

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from kblam.cli import main
 from kblam.finding import fingerprint
-from kblam.jev import CACHE_NAME, PairCache
+from kblam.decider import CACHE_NAME, PairCache
 from kblam.store import ack, put, regenerate_index
 from kblam.treehash import read_recorded, tree_digest_v2
 from kblam.view import load_view
@@ -142,8 +142,8 @@ def test_bootstrap_records_a_tree_that_passes_the_rules_and_accepts_its_findings
     result = put(kb.cfg, kb.write(".kblam/staging/F-0002-motor.md", finding_text("F-0002", CLAIM_B, topic="motor")))
     assert result.ok and result.recorded
     assert read_recorded(kb.cfg) == (2, kb.cfg.review_dir, digest(kb.cfg))
-    assert checked(kb, "F-0001")      # accepted from the repository without asking Jev
-    assert not checked(kb, "F-0002")  # the put's own check (no Jev verdict is enabled here) marks nothing
+    assert checked(kb, "F-0001")      # accepted from the repository without asking the decider
+    assert not checked(kb, "F-0002")  # the put's own check (no decider verdict is enabled here) marks nothing
     assert capsys.readouterr().err == ""
 
 
@@ -168,7 +168,7 @@ def test_bootstrap_refuses_a_tree_that_fails_the_rules(kb, capsys):
     assert f"kblam put F-0004-fan.md: {MISSING}" in capsys.readouterr().err
     assert not checked(kb, "F-0001")
 
-    assert main(["--root", str(kb.root), "validate", "--record"]) == 0  # the baseline, without Jev
+    assert main(["--root", str(kb.root), "validate", "--record"]) == 0  # the baseline, without the decider
     assert read_recorded(kb.cfg) == (2, kb.cfg.review_dir, digest(kb.cfg))
     assert all(checked(kb, i) for i in ("F-0001", "F-0002", "F-0003", "F-0004"))
 

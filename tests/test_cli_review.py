@@ -1,7 +1,7 @@
 """The §5.2.5 commands at the console entry point (SPEC §5.2.5, §5.2.6, §7): subcommands, output and exit
 codes. Records come from the nested Git fixture repository; staging runs through the CLI, so these tests
 cover the whole path from `challenge new` to `validate`. Offline and deterministic: `_today` is pinned and
-the fixtures enable no Jev verdict, so no request leaves the machine."""
+the fixtures enable no decider verdict, so no request leaves the machine."""
 
 from __future__ import annotations
 

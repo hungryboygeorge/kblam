@@ -12,7 +12,7 @@ import pytest
 from kblam import resolutions
 from kblam.cli import main
 from kblam.finding import fingerprint, parse_finding
-from kblam.jev import Side
+from kblam.decider import Side
 from kblam.lock import kb_lock
 from kblam.review import ReviewItem, load_items, save_items
 from kblam.store import StoreError, _yaml_scalar, allocate_id, edit_finding, new_finding
@@ -433,7 +433,7 @@ def test_renumber_copies_the_resolutions_that_mean_the_renumbered_file(kb, capsy
     assert [(r.kind, r.sides, r.reason) for r in copies] == [
         (resolutions.DISTINCT, (("F-0003", state(lamp)), (new_id, state(renamed))), "the lamp is not the sensor"),
         (resolutions.NOT_REVISION, ((new_id, state(renamed)),), "states the ratio directly")]
-    assert state(renamed) == mine_state  # the ID is not part of the state Jev sees
+    assert state(renamed) == mine_state  # the ID is not part of the state the decider sees
     assert run(kb, "renumber", str(theirs)) == 1  # the ID is no longer shared, so nothing more is copied
     assert len(resolutions.load(kb.cfg)) == 5
 

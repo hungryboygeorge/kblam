@@ -77,8 +77,8 @@ def _asset(rel: str, kb_root: str | None = None, review_root: str | None = None)
 
 
 def _template_prompt(template: bytes):
-    """The [jev.prompt] table of the template kblam init writes (the default question wording)."""
-    return tomllib.loads(template.decode("utf-8")).get("jev", {}).get("prompt")
+    """The [decider.prompt] table of the template kblam init writes (the default question wording)."""
+    return tomllib.loads(template.decode("utf-8")).get("decider", {}).get("prompt")
 
 
 def _hook_entries(kb_root: str, review_root: str | None = None) -> dict:
@@ -258,7 +258,7 @@ class Init:
         format-2 file covers init's own index writes, a missing one is bootstrapped (with any review records:
         the review_index step created the registry) only from a tree the full deterministic validation
         passes, a format-1 file is migrated only from a matching tree with a clean validation, and an
-        out-of-band change is left for `kblam validate --record`. Jev state is never rewritten.
+        out-of-band change is left for `kblam validate --record`. Decider state is never rewritten.
         """
         rel = ".kblam/tree.hash"
         with writes.locked(cfg, "init", mutating=True):
@@ -290,12 +290,12 @@ class Init:
                 self.report("unchanged", rel)
 
     def prompt(self, project, installed) -> None:
-        """Report a project `[jev.prompt]` that differs from the template's default wording (SPEC §6.2,
+        """Report a project `[decider.prompt]` that differs from the template's default wording (SPEC §6.2,
         §9). Informational: the prompt is the project's, so kblam never rewrites it."""
         if project == installed:
             return
-        self.report("kept", "[jev.prompt]", "differs from the installed default wording; kblam prompt-id "
-                                            "prints the id of this project's wording. Never overwritten")
+        self.report("kept", "[decider.prompt]", "differs from the installed default wording; kblam prompt-id "
+                                                "prints the id of this project's wording. Never overwritten")
 
     def settings(self, current: dict | None, installed: dict) -> None:
         rel = SETTINGS
@@ -535,7 +535,8 @@ def _write_tree_hash_v2(cfg, view) -> bool:
 
 def _validation_clean(cfg, view) -> bool:
     """Whether the tree `view` passes the full validation (SPEC §5.2.6 "Upgrade"): no errors and no open
-    review or unchecked item. Warnings and pending tasks are fine; nothing here asks Jev or the network."""
+    review or unchecked item. Warnings and pending tasks are fine; nothing here asks the decision model or
+    the network."""
     return not rules.errors(rules.validate(view)) and not review.open_items(cfg, view)
 
 
@@ -566,7 +567,7 @@ def run(update: bool, cwd: Path | None = None, opencode: bool | None = None) -> 
             raise StoreError(tracked_state_problem(tracked))
         if config.read_bytes() == template:
             record_approval(cfg, template)  # kblam's own template: its first commit needs no approval (§8 item 4)
-        state.prompt(cfg.jev.get("prompt") if isinstance(cfg.jev, dict) else None,
+        state.prompt(cfg.decider.get("prompt") if isinstance(cfg.decider, dict) else None,
                      _template_prompt(template))
         # The state of tree.hash as init finds it, read under the lock: taking it recovers an interrupted
         # write first, and recovery restores tree.hash to the journal's value (SPEC §5.2.6). A read before

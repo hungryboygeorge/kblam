@@ -146,13 +146,13 @@ def clean_before_v2(cfg: Config, view: KBView, has_records: bool, *, creates_reg
 
 
 def accept_from_repository(cfg: Config, view: KBView) -> int:
-    """Mark every finding in `view` as checked at its current fingerprint without asking Jev, and return
-    how many. For a tree kblam first records on this machine (a new clone, or .kblam/ deleted): the
-    committing machines checked its findings, and checking them all again cannot finish in a Stop hook.
-    `kblam check` then asks only about what changes after this point; `kblam audit` checks the rest
-    (SPEC §8 item 3)."""
+    """Mark every finding in `view` as checked at its current fingerprint without asking the decider,
+    and return how many. For a tree kblam first records on this machine (a new clone, or .kblam/ deleted):
+    the committing machines checked its findings, and checking them all again cannot finish in a Stop
+    hook. `kblam check` then asks only about what changes after this point; `kblam audit` checks the
+    rest (SPEC §8 item 3)."""
     from kblam.finding import fingerprint
-    from kblam.jev import CACHE_NAME, PairCache
+    from kblam.decider import CACHE_NAME, PairCache
 
     cache = PairCache(cfg.state_dir / CACHE_NAME)
     accepted = [f for f in view.findings if f.ok]

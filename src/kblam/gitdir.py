@@ -117,9 +117,9 @@ def tracked_state_problem(tracked: list[str]) -> str:
     """Why kblam will not act while git tracks `tracked` under `.kblam/`, and what fixes it."""
     shown = ", ".join(tracked[:5]) + (f" and {len(tracked) - 5} more" if len(tracked) > 5 else "")
     return (f"git tracks {shown}, under {STATE_DIR}/, which holds this machine's own state (review items, "
-            f"tree.hash, cached Jev answers) and is never committed. A pull that brings such files writes them "
+            f"tree.hash, cached decider answers) and is never committed. A pull that brings such files writes them "
             f"over this machine's own, since git replaces ignored files, so kblam acts on none of that state "
             f"while git tracks any of it. Untrack it with git rm -r --cached {STATE_DIR} and commit that. If the "
             f"files came with a pull, what {STATE_DIR}/ holds now is another machine's state: delete {STATE_DIR}/, "
             f"then run kblam validate --record, which accepts the committed findings as a new clone does, and "
-            f"kblam audit to have Jev check them")
+            f"kblam audit to have the decider check them")

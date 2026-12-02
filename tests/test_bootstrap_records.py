@@ -2,8 +2,9 @@
 and no tree.hash. When the full deterministic validation, K13-K15 included, is clean, `kblam validate
 --record`, the first write (a put of a finding or of a record) and `kblam init --update` record the format-2
 tree.hash, create the registry from the records present, accept every finding from the repository and ask
-Jev nothing. A failed bootstrap leaves tree.hash missing and says what to do; `kblam validate --record` then
-creates no registry either. Jev is the fake transport from test_check, and nothing touches the network."""
+the decision model nothing. A failed bootstrap leaves tree.hash missing and says what to do; `kblam
+validate --record` then creates no registry either. The decider is the fake transport from test_check, and
+nothing touches the network."""
 
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ import pytest
 import m611_helpers as m
 from kblam import init
 from kblam.finding import fingerprint
-from kblam.jev import CACHE_NAME, PairCache
+from kblam.decider import CACHE_NAME, PairCache
 from kblam.treehash import read_recorded, tree_digest_v2
 from kblam.view import load_view
 
@@ -34,9 +35,9 @@ MOTOR = "findings/motor/F-0002-motor.md"
 CLAIM_B = "The pump motor reaches steady output after 90 seconds of warm-up at 4000 rpm."
 QUESTION = "Does an independent measurement establish the claim?"
 PENDING = f"claim-task-0001 open replication of F-0002: {QUESTION}"
-BASELINE = ("kblam validate: there was no .kblam/tree.hash (a new clone, or .kblam/ was deleted), so Jev was not "
-            "asked: 2 finding(s) accepted from the repository as checked at their current fingerprints. kblam "
-            "audit checks them with Jev")
+BASELINE = ("kblam validate: there was no .kblam/tree.hash (a new clone, or .kblam/ was deleted), so the decider "
+            "was not asked: 2 finding(s) accepted from the repository as checked at their current fingerprints. "
+            "kblam audit checks them with the decider")
 MISSING = ("there is no .kblam/tree.hash (a new clone, or .kblam/ was deleted), and the tree as it was before this "
            "write fails kblam validate, so kblam did not record tree.hash for it; the write itself is done. Run "
            "kblam validate, fix anything it lists, then run kblam validate --record.")
@@ -51,10 +52,10 @@ def unrecorded(command: str) -> str:
 
 
 @pytest.fixture
-def no_jev_check(monkeypatch):
-    """The Jev check of the whole KB (`kblam check`, `validate --record` with a tree.hash) must not run."""
+def no_decider_check(monkeypatch):
+    """The decider check of the whole KB (`kblam check`, `validate --record` with a tree.hash) must not run."""
     def refuse(*args, **kwargs):
-        pytest.fail("the Jev check of the knowledge base ran on a bootstrap")
+        pytest.fail("the decider check of the knowledge base ran on a bootstrap")
 
     monkeypatch.setattr("kblam.review.check_findings", refuse)
 
@@ -72,7 +73,7 @@ def reviewed(kb, source_repo, *, use: bool = True) -> None:
 
 
 def clone(kb) -> None:
-    """The state a fresh clone leaves: no .kblam/ at all (no tree.hash, registry or Jev state)."""
+    """The state a fresh clone leaves: no .kblam/ at all (no tree.hash, registry or decider state)."""
     shutil.rmtree(kb.root / ".kblam")
     kb.fake.requests.clear()
 
@@ -122,10 +123,10 @@ def bootstraps_as_named(kb, pending: str, findings: int) -> None:
     assert accepted(kb, *(f.file_id for f in load_view(kb.cfg).findings))
 
 
-# --- clean: every path bootstraps, asking Jev nothing ---------------------------------------------
+# --- clean: every path bootstraps, asking the decision model nothing ---------------------------------------------
 
 
-def test_validate_record_bootstraps_a_clone_with_records(jkb, source_repo, no_jev_check):
+def test_validate_record_bootstraps_a_clone_with_records(jkb, source_repo, no_decider_check):
     reviewed(jkb, source_repo)
     clone(jkb)
 
@@ -138,8 +139,8 @@ def test_validate_record_bootstraps_a_clone_with_records(jkb, source_repo, no_je
     assert m.validate(jkb) == m.Run(0, f"{PENDING}\nkblam validate: OK (2 findings); 1 pending task(s)\n", "")
 
 
-def test_the_put_of_a_finding_bootstraps_a_clone_with_records(jkb, source_repo, no_jev_check):
-    """The put checks its own finding with Jev, as every put does; the bootstrap asks about no other."""
+def test_the_put_of_a_finding_bootstraps_a_clone_with_records(jkb, source_repo, no_decider_check):
+    """The put checks its own finding with the decider, as every put does; the bootstrap asks about no other."""
     reviewed(jkb, source_repo)
     clone(jkb)
     staged = m.stage_finding(jkb, None, m.finding_text("F-0003", E2, topic="tray"), slug="tray")
@@ -153,7 +154,7 @@ def test_the_put_of_a_finding_bootstraps_a_clone_with_records(jkb, source_repo, 
     assert jkb.fake.requests and all(b["state"]["new"]["claim"] == E2 for b in jkb.fake.requests)
 
 
-def test_the_put_of_a_record_bootstraps_a_clone_with_records(jkb, source_repo, no_jev_check):
+def test_the_put_of_a_record_bootstraps_a_clone_with_records(jkb, source_repo, no_decider_check):
     reviewed(jkb, source_repo)
     clone(jkb)
     staged = m.stage_task(jkb, "F-0001", by="researcher-a", proponent="researcher-a")
@@ -188,7 +189,7 @@ def init_update() -> m.Run:
     return m.Run(code, out.getvalue(), err.getvalue())
 
 
-def test_init_update_bootstraps_a_clone_with_records(git_kb, source_repo, no_jev_check):
+def test_init_update_bootstraps_a_clone_with_records(git_kb, source_repo, no_decider_check):
     """init's review-index step creates the registry from the records present, and its tree.hash step
     then bootstraps."""
     reviewed(git_kb, source_repo)
@@ -242,7 +243,7 @@ def task_stale(kb, source_repo) -> str:
 
 @pytest.mark.parametrize("dirty, pending", [(index_deleted, True), (use_missing, True), (task_stale, False)],
                          ids=["K13", "K14", "K15"])
-def test_validate_record_records_nothing_on_a_clone_that_fails(jkb, source_repo, no_jev_check, dirty,
+def test_validate_record_records_nothing_on_a_clone_that_fails(jkb, source_repo, no_decider_check, dirty,
                                                                 pending):
     """No tree.hash and no registry: a failed validate --record writes nothing. A stale task (K15) is
     not listed as pending. The count names where the error is: a record's (K13, K15) or a finding's (K14)."""
@@ -259,7 +260,7 @@ def test_validate_record_records_nothing_on_a_clone_that_fails(jkb, source_repo,
     assert jkb.fake.requests == []
 
 
-def test_the_put_of_a_record_on_a_clone_that_fails_is_not_recorded(jkb, source_repo, no_jev_check):
+def test_the_put_of_a_record_on_a_clone_that_fails_is_not_recorded(jkb, source_repo, no_decider_check):
     """The put goes in and creates the registry, from the records present and its own; tree.hash stays
     missing and the put says what to do."""
     error = task_stale(jkb, source_repo)
@@ -277,7 +278,7 @@ def test_the_put_of_a_record_on_a_clone_that_fails_is_not_recorded(jkb, source_r
 
 
 def test_a_put_on_a_clone_that_fails_says_what_to_do_and_doing_it_bootstraps(jkb, source_repo,
-                                                                              no_jev_check):
+                                                                              no_decider_check):
     """D49: the put's message names kblam validate; validate lists the K15 error, whose rebind command
     runs as printed (it is a write on a tree that still fails, so it records nothing either); then
     validate passes and validate --record bootstraps."""
@@ -323,7 +324,7 @@ class CommittedLog:
 @pytest.fixture
 def origin(hkb, monkeypatch):
     """reviewed() on the evidence log, committed with .kblam/ ignored as `kblam init` leaves it; system and
-    global git config are ignored. `hkb` puts the fake Jev behind the Stop hook's own check too, so a Jev
+    global git config are ignored. `hkb` puts the fake decider behind the Stop hook's own check too, so a decider
     call from the hook would be recorded rather than reach the network."""
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(hkb.root.parent / "no-global-gitconfig"))
@@ -346,10 +347,10 @@ def clone_of(origin, name: str) -> KB:
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
-def test_a_git_clone_with_review_records_bootstraps(origin, monkeypatch, capsys, no_jev_check):
+def test_a_git_clone_with_review_records_bootstraps(origin, monkeypatch, capsys, no_decider_check):
     """A clone has the findings and records but no .kblam/: the Stop hook runs only the deterministic
     rules, which pass, and records nothing. validate --record bootstraps one clone and the put of a task
-    another; afterwards validate passes and the Stop hook is silent. Jev is never asked about F-0001 or
+    another; afterwards validate passes and the Stop hook is silent. The decider is never asked about F-0001 or
     F-0002."""
     first = clone_of(origin, "clone")
     assert (first.root / LOG).is_file() and not (first.root / ".kblam").exists()

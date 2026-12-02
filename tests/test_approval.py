@@ -142,9 +142,9 @@ def test_approve_config_with_nothing_to_approve(gkb, capsys, monkeypatch):
 
 
 def test_a_config_that_does_not_load_cannot_be_approved(gkb, capsys, monkeypatch):
-    edit_config(gkb, "[jev]\n", '[jev]\nkey_env = "GITHUB_TOKEN"\n')
+    edit_config(gkb, "[decider]\n", '[decider]\nkey_env = "GITHUB_TOKEN"\n')
     code, _out, err = approve(gkb, capsys, monkeypatch)
-    assert code == 2 and "[jev] key_env must be 'OPENROUTER_API_KEY' here" in err
+    assert code == 2 and "[decider] key_env must be 'OPENROUTER_API_KEY' here" in err
     assert not approval.approvals(gkb.cfg)
 
 

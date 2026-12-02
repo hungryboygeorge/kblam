@@ -14,7 +14,7 @@ repository) sit outside the windows.
 Findings are placed out of band (`kb.add`), because the put that would install a finding quoting a
 confirmed challenge's assertion is itself refused (§5.2.4, test group 4); a state in which such a
 finding exists is built before the confirmation. Offline and deterministic: the frozen date pins
-`created` and a decision's `date`, and the fixtures enable no Jev verdict.
+`created` and a decision's `date`, and the fixtures enable no decider verdict.
 """
 
 from __future__ import annotations

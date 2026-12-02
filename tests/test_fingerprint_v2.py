@@ -131,5 +131,5 @@ def test_every_part_of_kblam_fingerprints_under_the_configured_separator(kb):
     assert result.stamped == [("F-0001", fingerprint(target, ""))] and fingerprint(target, "") != fingerprint(target, "/")
     assert kb.issues() == []  # K3 reads the stamp as current
     save_items(kb.cfg, [ReviewItem("U-00000001", "unchecked", "open", "F-0001", fingerprint(target, ""),
-                                   message="Jev could not answer", created="2026-09-28T10:00:00Z")])
+                                   message="The decision model could not answer", created="2026-09-28T10:00:00Z")])
     assert [i.id for i in open_items(kb.cfg, load_view(kb.cfg))] == ["U-00000001"]  # and so does reconcile

@@ -20,10 +20,11 @@ from kblam.finding import FILENAME_RE, ID_RE
 from kblam.gitdir import tracked_state, tracked_state_problem
 from kblam.hook import SKILL_POINTER
 from kblam.hook import run as run_hook
-from kblam.jev import CallInfo, CostBucket, JevClient, JevUnavailable, cost_summary, jev_settings, smoke_sides
+from kblam.decider import (CallInfo, CostBucket, DeciderClient, DeciderUnavailable, cost_summary,
+                           decider_settings, smoke_sides)
 from kblam.lock import LockError
 from kblam.recheck import RecheckError, shown
-from kblam.review import (JEV_REJECTS, Recorded, ReviewError, audit, check_findings, check_pending,
+from kblam.review import (DECIDER_REJECTS, Recorded, ReviewError, audit, check_findings, check_pending,
                           history_lines, load_items, open_items, resolve, review_item)
 from kblam.review_write import WriteResult
 from kblam.rules import Dependency, dependencies, errors, validate
@@ -46,10 +47,10 @@ EXIT_HELP = """\
 exit status:
   0  success
   1  refused: validation errors, open review or unchecked items, a recheck that failed, could not run
-     or was not approved, or a request kblam will not carry out; Jev unavailable
+     or was not approved, or a request kblam will not carry out; the decision model unavailable
   2  no usable kblam.toml, or bad command-line arguments
   3  timed out waiting for .kblam/lock (another kblam write is running); retry later
-  4  put rejected by the Jev check or a quantity conflict (SPEC §6.4); findings/ is unchanged"""
+  4  put rejected by the decider check or a quantity conflict (SPEC §6.4); findings/ is unchanged"""
 
 
 def _pending_note(pending: list[str]) -> str:
@@ -205,7 +206,7 @@ def _validate(cfg, args, *, baseline: bool = False) -> int:
     for warning in commit.warnings if commit else []:
         print(f"kblam validate: warning: {warning}")
     if commit and commit.fallback:
-        print(f"kblam validate: {len(commit.fallback)} Jev check(s) since the last commit ran on the BM25 "
+        print(f"kblam validate: {len(commit.fallback)} decider check(s) since the last commit ran on the BM25 "
               f"fallback, not embeddings: {', '.join(commit.fallback)}")
     if failures or blocking or config or refusals:
         print(f"kblam validate: {len(failures)} error(s) in {_error_roots(cfg, failures)}"
@@ -228,8 +229,8 @@ def _validate(cfg, args, *, baseline: bool = False) -> int:
               f".kblam/tree.hash for this tree")
         if baseline:
             print(f"kblam validate: there was no .kblam/tree.hash (a new clone, or .kblam/ was deleted), so "
-                  f"Jev was not asked: {accepted} finding(s) accepted from the repository as checked at their "
-                  f"current fingerprints. kblam audit checks them with Jev")
+                  f"the decider was not asked: {accepted} finding(s) accepted from the repository as checked at "
+                  f"their current fingerprints. kblam audit checks them with the decider")
     else:
         print(f"kblam validate: OK ({len(view.findings)} findings){_pending_note(pending)}")
     return EXIT_OK
@@ -239,23 +240,23 @@ def _cmd_validate(cfg, args) -> int:
     if not args.record:
         return _validate(cfg, args)
     if read_recorded(cfg) is None:
-        # A new clone, or .kblam/ deleted (SPEC §8 item 3): record without asking Jev, creating the registry
+        # A new clone, or .kblam/ deleted (SPEC §8 item 3): record without asking the decider, creating the registry
         # from any review records present. Decide again under the lock in case another command recorded the
         # tree meanwhile.
         with writes.locked(cfg, "validate --record", mutating=True):
             if read_recorded(cfg) is None:
                 return _validate(cfg, args, baseline=True)
     _print_checks(cfg, "validate --record", check_findings(cfg, None, command="validate --record",
-                                                          client_factory=JevClient))
+                                                          client_factory=DeciderClient))
     with writes.locked(cfg, "validate --record", mutating=True):  # it writes tree.hash (SPEC §5.2.6)
         return _validate(cfg, args)
 
 
 def _cmd_approve_config(cfg, args) -> int:
     """A person approves this kblam.toml for commits on this machine (SPEC §8 item 4). It must load (the
-    config was loaded to get here; the [jev] settings and thresholds are checked too) and be confirmed on
+    config was loaded to get here; the [decider] settings and thresholds are checked too) and be confirmed on
     an interactive terminal, which an agent's shell is not."""
-    parse_policy(jev_settings(cfg).thresholds)
+    parse_policy(decider_settings(cfg).thresholds)
     current = (cfg.repo_root / CONFIG_NAME).read_bytes()
     head = approval.committed_config(cfg, "HEAD")
     if head is not None and approval.config_digest(head) == approval.config_digest(current):
@@ -304,8 +305,8 @@ def _cmd_edit(cfg, args) -> int:
 
 
 def _check_notes(command: str, check) -> None:
-    if not check.jev_enabled:
-        print(f"kblam {command}: [jev.thresholds] enables no Jev verdict, so Jev was not asked "
+    if not check.decider_enabled:
+        print(f"kblam {command}: [decider.thresholds] enables no decider verdict, so the decider was not asked "
               f"(quantities were compared)", file=sys.stderr)
     if check.mismatch:
         print(f"kblam {command}: WARNING: {check.mismatch}")
@@ -338,7 +339,7 @@ def _unattached_closes(rules, closed) -> list:
 def _cmd_put(cfg, args) -> int:
     if records.FILENAME_RE.match(Path(args.file).name):  # a source-challenge-/claim-task-/checked-use- file
         return _write_result(cfg, "put", review_write.put_record(cfg, Path(args.file)))
-    result = put(cfg, Path(args.file), client_factory=JevClient)
+    result = put(cfg, Path(args.file), client_factory=DeciderClient)
     # Errors that were in findings/ before this put do not block it (SPEC §7 put, Validation); they are printed as
     # warnings after the put's own report, and before the final line of a refusal.
     warnings = [f"kblam put: warning: {issue.format(result.view)}"
@@ -362,7 +363,7 @@ def _cmd_put(cfg, args) -> int:
         for verdict in result.check.verdicts:
             item = items.get((verdict.verdict, verdict.existing_id))
             note = ""
-            if item is None and verdict.mode == "reject" and verdict.verdict in JEV_REJECTS:
+            if item is None and verdict.mode == "reject" and verdict.verdict in DECIDER_REJECTS:
                 # The refused put recorded nothing over an item an earlier check, audit or refused put left
                 # open at this ID, so name that item: otherwise the agent sees no R-… to send to the
                 # adjudicator (SPEC §6.4). A refused put records no quantity_conflict item, but check and audit
@@ -386,7 +387,7 @@ def _cmd_put(cfg, args) -> int:
         for line in warnings:
             print(line)
         listed = (" The recorded item(s) are listed by kblam items." if result.rejected_items else "")
-        print(f"kblam put: rejected {result.finding_id} by the Jev check ({len(result.check.rejected)} reject "
+        print(f"kblam put: rejected {result.finding_id} by the decider check ({len(result.check.rejected)} reject "
               f"verdict(s)); {cfg.findings_dir}/ is unchanged. Fix every verdict above and put it again."
               f"{listed} {SKILL_POINTER}")
         return EXIT_REJECTED
@@ -641,11 +642,11 @@ def _cmd_check(cfg, args) -> int:
         print("kblam check: give finding IDs or --pending, not both", file=sys.stderr)
         return EXIT_USAGE
     if args.pending:
-        recorded = check_pending(cfg, client_factory=JevClient)
+        recorded = check_pending(cfg, client_factory=DeciderClient)
         if not recorded:
             print("kblam check: no unchecked items")
     else:
-        recorded = check_findings(cfg, args.ids or None, client_factory=JevClient)
+        recorded = check_findings(cfg, args.ids or None, client_factory=DeciderClient)
         if not recorded:
             print("kblam check: every finding has been checked at its current fingerprint")
     return EXIT_INVALID if _print_checks(cfg, "check", recorded) else EXIT_OK
@@ -655,7 +656,7 @@ def _cmd_audit(cfg, args) -> int:
     def progress(phase: str, done: int, total: int) -> None:
         print(f"kblam audit: {phase} {done}/{total}", file=sys.stderr, flush=True)
 
-    recorded = audit(cfg, client_factory=JevClient, progress=progress)
+    recorded = audit(cfg, client_factory=DeciderClient, progress=progress)
     if not recorded:
         print("kblam audit: every candidate pair and revision question has a cached answer")
     return EXIT_INVALID if _print_checks(cfg, "audit", recorded) else EXIT_OK
@@ -669,7 +670,7 @@ def _cmd_resolve(cfg, args) -> int:
               file=sys.stderr)
         return EXIT_USAGE
     if not given:
-        print("kblam resolve: give --distinct REASON to say why Jev misread the item, --reaffirm to re-record "
+        print("kblam resolve: give --distinct REASON to say why the decider misread the item, --reaffirm to re-record "
               "the pair's earlier distinct resolution, or --withdrawn REASON to close a rejected item whose "
               "finding was withdrawn", file=sys.stderr)
         return EXIT_USAGE
@@ -823,23 +824,23 @@ def _cmd_upgrade(cfg, args) -> int:
                    + (f"; dropped {result.resolutions_lapsed} whose finding changed since, so it no longer applied"
                       if result.resolutions_lapsed else ""))
     if result.answers_moved or result.answers_dropped:
-        out.append(f"kblam upgrade: re-keyed {result.answers_moved} cached Jev answer(s) by state hash"
+        out.append(f"kblam upgrade: re-keyed {result.answers_moved} cached decider answer(s) by state hash"
                    + (f"; dropped {result.answers_dropped} about another wording or versions no longer in the KB"
                       if result.answers_dropped else ""))
     if result.prompt_ids:
         relation, revision = result.prompt_ids
-        out.append(f"kblam upgrade: [jev.thresholds] in {CONFIG_NAME} records prompt_id, the id of the whole "
+        out.append(f"kblam upgrade: [decider.thresholds] in {CONFIG_NAME} records prompt_id, the id of the whole "
                    f"prompt. Record each question's own id instead and delete prompt_id: relation_prompt_id = "
                    f"\"{relation}\" and revision_prompt_id = \"{revision}\" (kblam prompt-id prints them). "
                    f"{CONFIG_NAME} is a person's to edit; after editing it, run kblam approve-config before "
                    f"committing")
     if result.prompt_id_differs:
         recorded, current = result.prompt_id_differs
-        out.append(f"kblam upgrade: [jev.thresholds] in {CONFIG_NAME} records prompt_id {recorded}, but the id of the "
-                   f"current wording in [jev.prompt] is {current}: the thresholds were calibrated on other wording, so "
-                   f"no Jev verdict rejects until they are recalibrated (SPEC §6.4, §10). Leave prompt_id as it is "
-                   f"until then: recording the current per-question ids would apply the thresholds to wording nobody "
-                   f"calibrated")
+        out.append(f"kblam upgrade: [decider.thresholds] in {CONFIG_NAME} records prompt_id {recorded}, but the id "
+                   f"of the current wording in [decider.prompt] is {current}: the thresholds were calibrated on "
+                   f"other wording, so no decider verdict rejects until they are recalibrated (SPEC §6.4, §10). "
+                   f"Leave prompt_id as it is until then: recording the current per-question ids would apply the "
+                   f"thresholds to wording nobody calibrated")
     if result.restamped or result.resolutions_moved:
         committed = (["the re-stamped findings"] if result.restamped else []) + (
             [cfg.resolutions_path.name] if result.resolutions_moved else [])
@@ -933,7 +934,7 @@ def _cost_line(label: str, b: CostBucket) -> str:
 def _cmd_cost(cfg, args) -> int:
     summary = cost_summary(cfg)
     if not summary.exists:
-        print("kblam cost: no Jev requests logged (.kblam/calls.jsonl does not exist)")
+        print("kblam cost: no decider requests logged (.kblam/calls.jsonl does not exist)")
         return EXIT_OK
     print(_cost_line("kblam cost: ", summary.total))
     if summary.total.cost_missing:
@@ -1137,10 +1138,10 @@ def _list_rechecks(checks: list[recheck.Check], states: dict[str, recheck.State]
 
 
 def _cmd_prompt_id(cfg, args) -> int:
-    """The ids of this project's Jev prompt, the wording in its [jev.prompt] tables (§6.2, §9): the
-    combined id, then each question's own, which [jev.thresholds] records as relation_prompt_id and
+    """The ids of this project's decider prompt, the wording in its [decider.prompt] tables (§6.2, §9): the
+    combined id, then each question's own, which [decider.thresholds] records as relation_prompt_id and
     revision_prompt_id."""
-    settings = jev_settings(cfg)
+    settings = decider_settings(cfg)
     print(f"kblam prompt-id: {settings.prompt_id}")
     print(f"relation: {settings.relation_prompt_id}")
     print(f"revision: {settings.revision_prompt_id}")
@@ -1160,9 +1161,9 @@ def _call_line(call: CallInfo) -> str:
     return text
 
 
-def _cmd_jev_smoke(cfg, args) -> int:
+def _cmd_decider_smoke(cfg, args) -> int:
     existing, new, revision = smoke_sides()
-    with JevClient(cfg) as client:
+    with DeciderClient(cfg) as client:
         relation = client.ask_relation(existing, new)
         noul = client.ask_revision(revision)
     relation_ok = relation.winner == "same_fact"
@@ -1177,7 +1178,7 @@ def _cmd_jev_smoke(cfg, args) -> int:
     print(_call_line(noul.call))
     calls = [c for c in (relation.call, noul.call) if not c.cached]
     total = sum(c.cost or 0.0 for c in calls)
-    print(f"kblam jev-smoke: {len(calls)} request(s), cost ${total:.6f}; "
+    print(f"kblam decider-smoke: {len(calls)} request(s), cost ${total:.6f}; "
           f"{2 - len(calls)} answer(s) from .kblam/pairs.sqlite")
     return EXIT_OK if relation_ok and revision_ok else EXIT_INVALID
 
@@ -1223,7 +1224,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="also refuse a commit that changes kblam.toml without a person's approval "
                         "(kblam approve-config); the rules judge the git index, so unstaged or "
                         "untracked worktree changes under the knowledge-base and review roots do not "
-                        "block and are named in one note; also names Jev checks since the last commit "
+                        "block and are named in one note; also names decider checks since the last commit "
                         "that ran on the BM25 fallback; with --record, tree.hash still comes from the "
                         "working tree; what the git pre-commit hook runs")
     p.add_argument("--forget-missing", action="store_true",
@@ -1261,10 +1262,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("deps", help="list a finding's dependencies and dependents with their fingerprint state")
     p.add_argument("id")
     p.set_defaults(func=_cmd_deps)
-    p = sub.add_parser("check", help="Jev check of the given findings, or of every finding not yet checked at its "
-                                     "current fingerprint; findings stay in place, verdicts become review items, and "
-                                     "a restates verdict the pair's depends_on link or a reported finding rules out "
-                                     "is printed as 'not raised' and logged as not_raised")
+    p = sub.add_parser("check", help="decider check of the given findings, or of every finding not yet checked at "
+                                     "its current fingerprint; findings stay in place, verdicts become review items, "
+                                     "and a restates verdict the pair's depends_on link or a reported finding rules "
+                                     "out is printed as 'not raised' and logged as not_raised")
     p.add_argument("ids", nargs="*", metavar="F-NNNN")
     p.add_argument("--pending", action="store_true", help="retry the findings with open unchecked items")
     p.set_defaults(func=_cmd_check)
@@ -1273,21 +1274,21 @@ def build_parser() -> argparse.ArgumentParser:
                                      "pair's depends_on link or a reported finding rules out is printed as "
                                      "'not raised'")
     p.set_defaults(func=_cmd_audit)
-    p = sub.add_parser("resolve", help="close a review or rejected item that Jev misread, recording why in "
+    p = sub.add_parser("resolve", help="close a review or rejected item the decider misread, recording why in "
                                        "kblam.resolutions.jsonl, or close a rejected item whose finding was "
                                        "withdrawn, recording why in .kblam/review.jsonl only (an adjudicator's "
                                        "command)")
     p.add_argument("id", metavar="R-XXXXXXXX")
     p.add_argument("--distinct", metavar="REASON",
-                   help="why Jev misread the item, for a later reader; its sides are not raised again until a "
+                   help="why the decider misread the item, for a later reader; its sides are not raised again until a "
                         "claim or scope changes, and the resolution is recorded in kblam.resolutions.jsonl; give "
                         "this, --reaffirm or --withdrawn")
     p.add_argument("--reaffirm", action="store_true",
                    help="re-record the pair's earlier distinct resolution at the findings' current versions, "
                         "quoting its reason, in kblam.resolutions.jsonl; for an open review item, of any verdict "
-                        "except a quantity_conflict, that Jev raised again after a claim or scope edit that leaves "
-                        "the two facts distinct; a revision or rejected item, or a pair never resolved distinct, is "
-                        "refused with the step that works")
+                        "except a quantity_conflict, that the decider raised again after a claim or scope edit that "
+                        "leaves the two facts distinct; a revision or rejected item, or a pair never resolved "
+                        "distinct, is refused with the step that works")
     p.add_argument("--withdrawn", metavar="REASON", dest="withdrawn",
                    help="why the finding of a rejected item was withdrawn and will not be installed; closes only "
                         "that item, in .kblam/review.jsonl, and adds nothing to kblam.resolutions.jsonl")
@@ -1323,7 +1324,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("upgrade", help="move the knowledge base and this machine's .kblam/ state to the formats "
                                        "M6.10 introduces (fingerprint v2, state hashes, committed resolutions)")
     p.set_defaults(func=_cmd_upgrade)
-    p = sub.add_parser("cost", help="summarise .kblam/calls.jsonl: Jev requests, tokens and cost, per day and kind")
+    p = sub.add_parser("cost", help="summarise .kblam/calls.jsonl: decider requests, tokens and cost, per day and "
+                                    "kind")
     p.set_defaults(func=_cmd_cost)
     p = sub.add_parser("recheck", help="run the check: commands of the given findings, or of every finding; a "
                                        "new or changed command runs only once it is approved on this machine, "
@@ -1336,13 +1338,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="approve the check: command of the one finding given, exactly as the block printed for it "
                         "shows, and run it; refused when kblam.toml sets recheck_person_approval = true")
     p.set_defaults(func=_cmd_recheck)
-    p = sub.add_parser("prompt-id", help="print the ids of this project's Jev prompt (its [jev.prompt] tables): "
-                                         "the combined id, then each question's own, which [jev.thresholds] "
-                                         "records and calibration is tied to")
+    p = sub.add_parser("prompt-id", help="print the ids of this project's decider prompt (its [decider.prompt] "
+                                         "tables): the combined id, then each question's own, which "
+                                         "[decider.thresholds] records and calibration is tied to")
     p.set_defaults(func=_cmd_prompt_id)
-    p = sub.add_parser("jev-smoke", help="live check: ask Jev one synthetic relation pair and one revision "
-                                         "question (two requests, or none when both are cached)")
-    p.set_defaults(func=_cmd_jev_smoke)
+    p = sub.add_parser("decider-smoke", help="live check: ask the decider one synthetic relation pair and one "
+                                            "revision question (two requests, or none when both are cached)")
+    p.set_defaults(func=_cmd_decider_smoke)
     p = sub.add_parser("hook", help="Claude Code hook entry point: reads the hook's JSON on stdin (SPEC §8)")
     p.add_argument("event", metavar="EVENT", help="PreToolUse, Stop or SubagentStop")
     p = sub.add_parser("opencode-hook",
@@ -1472,9 +1474,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = rv.add_parser("index", help="regenerate <review root>/INDEX.md from the records present")
     s.set_defaults(func=_cmd_review_index, command_name="review index")
     s = rv.add_parser("list", help="one line per record: ID, kind, status, subject digest, subject and "
-                                   "whether its binding is current (Jev items are listed by kblam items)",
+                                   "whether its binding is current (decider items are listed by kblam items)",
                       description="One line per record: ID, kind, status, subject digest, subject and whether "
-                                  "its binding is current. Jev items are listed by kblam items.")
+                                  "its binding is current. Decider items are listed by kblam items.")
     s.add_argument("--open", action="store_true", help="only the records whose status is open")
     s.set_defaults(func=_cmd_review_list, command_name="review list")
     return parser
@@ -1520,7 +1522,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"kblam {args.command}: {old_state_problem(stale)}. {SKILL_POINTER}", file=sys.stderr)
                 return EXIT_INVALID
         return args.func(cfg, args)
-    except (ConfigError, StoreError, LockError, JevUnavailable, ReviewError, ApprovalError, RecheckError) as exc:
+    except (ConfigError, StoreError, LockError, DeciderUnavailable, ReviewError, ApprovalError, RecheckError) as exc:
         # A put refusal's own sentence ends before the pointer, so a text that does not end one gets its
         # period here rather than running the two sentences together.
         pointer = ""

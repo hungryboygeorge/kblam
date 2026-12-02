@@ -15,8 +15,9 @@ which one is intended rather than silently changing either.
 
 REFERENCES.md lists the external documentation kblam was built against, under the names the spec
 cites it by, and `research/` and `desk-jevdocs-answers.md` hold the research notes the spec cites.
-Details of the Jev API are cited to entries in `desk-jevdocs-answers.md` and to the TypeSafe pages
-listed in REFERENCES.md; check them before changing how requests are built or answers are read.
+The original Jev API details are cited to entries in `desk-jevdocs-answers.md` and to the TypeSafe
+pages listed in REFERENCES.md; the decider speaks that same System One/Decisions API, so check them
+before changing how requests are built or answers are read.
 
 ## Setup and tests
 
@@ -26,10 +27,11 @@ uv run pytest                                  # about a minute
 uv run kblam --root <path to a scratch KB> validate
 ```
 
-Expect two skips: a test of case-insensitive paths that runs only on Windows, and the live Jev test,
-which runs only with `KBLAM_LIVE_JEV=1` and a real `OPENROUTER_API_KEY` and costs a fraction of a
-cent. No other test may reach the network. Jev is a fake `httpx2.MockTransport` (`ScriptedJev` and
-the `jkb` fixture in `tests/test_check.py`), and ollama is a local fake server (`FakeOllama` in
+Expect two skips: a test of case-insensitive paths that runs only on Windows, and the live decider
+test, which runs only with `KBLAM_LIVE_DECIDER=1` and a real `OPENROUTER_API_KEY` and costs a fraction
+of a cent. No other test may reach the network. The decider is a fake `httpx2.MockTransport`
+(`ScriptedDecider` and the `jkb` fixture in `tests/test_check.py`), and ollama is a local fake server
+(`FakeOllama` in
 `tests/test_embed.py`). The fixtures in `tests/conftest.py` set `embedding_model = ""`, so a real
 ollama running on the machine cannot change candidate selection, and point HOME at a scratch
 directory, so no test reads a real key file. Build knowledge bases with the `kb` fixture under
@@ -56,8 +58,8 @@ outside this one.
 | `lock.py` | `.kblam/lock`, with the holder's heartbeat and the breaking of a stale lock. |
 | `check.py` | Candidate selection, BM25, the quantity comparison, the decision policy and `checks.jsonl`. |
 | `embed.py` | The ollama calls, the vector cache and the cosine scores. |
-| `jev.py` | The Jev client (retries, throttling, key loading), `pairs.sqlite`, `calls.jsonl`, and `kblam cost`. |
-| `jev_prompts.py` | The Jev question shapes, validation of `[jev.prompt]`, the prompt ids and the state hash. |
+| `decider.py` | The decider client (retries, throttling, key loading), `pairs.sqlite`, `calls.jsonl`, and `kblam cost`. |
+| `decider_prompts.py` | The decider question shapes, validation of `[decider.prompt]`, the prompt ids and the state hash. |
 | `review.py` | `review.jsonl` items, and `check`, `check --pending`, `audit` and `resolve`. |
 | `resolutions.py` | The committed `kblam.resolutions.jsonl`: reading, checking and appending resolutions. |
 | `recheck.py` | `kblam recheck`: running the approved `check:` commands. |
@@ -80,7 +82,7 @@ least one failing case for every rule except K3, whose cases are in `tests/test_
 **Only kblam writes the knowledge base.** `put`, `ack`, `index`, `rm`, `renumber` and `upgrade` are
 the only writers of `findings/`, and they replace files there with `store.atomic_write`. They,
 `new`, `edit`, `resolve`, `approve-config`, `validate --record` and the recording step of `check`
-and `audit` hold `.kblam/lock` for their read-validate-write span (SPEC.md §7 lists them all). `put` asks Jev before it takes the lock and, under the lock,
+and `audit` hold `.kblam/lock` for their read-validate-write span (SPEC.md §7 lists them all). `put` asks the decider before it takes the lock and, under the lock,
 recomputes the candidates against the current tree and asks only about pairs the tree gained
 meanwhile. Keep network calls outside the lock.
 
@@ -89,7 +91,7 @@ matched it before their write (`treehash.as_kblam_left_it`, then `treehash.recor
 a change made outside kblam. Without this rule, a shell write followed by `kblam index` would
 silence the Stop hook.
 
-**A failure is never a pass.** A Jev question that gets no answer leaves the finding unchecked, as
+**A failure is never a pass.** A decider question that gets no answer leaves the finding unchecked, as
 an open `U-` item; it is never recorded as checked. An embedding failure is different by design: the
 whole check falls back to BM25, and one check never mixes the two mechanisms.
 
@@ -108,25 +110,25 @@ a configuration error) ends with "Load the kblam-write skill for how to fix this
 **The committed configuration cannot redirect secrets.** `kblam.toml` is written by whoever can
 change the repository, including an agent whose write the hooks miss, and the Stop hook acts on it
 with nobody running a command. So in `kblam.toml`, `key_env` and `key_file` keep their defaults, the
-Jev endpoint is OpenRouter's over https, and `ollama_url` names this machine
-(`jev._check_committed`). Other values come only from the per-machine `~/kblam/config.toml`
-(`jev.machine_jev`). Keep any new setting that decides where data or credentials go on the machine
+decider endpoint is OpenRouter's over https, and `ollama_url` names this machine
+(`decider._check_committed`). Other values come only from the per-machine `~/kblam/config.toml`
+(`decider.machine_decider`). Keep any new setting that decides where data or credentials go on the machine
 side of that line. A commit that changes `kblam.toml` needs a person's approval (`approval.py`);
 keep that approval impossible to give from a non-interactive shell.
 
 **Fingerprints and state hashes are stored formats.** Every `depends_on` stamp in every knowledge
 base holds a fingerprint, and review items and checked marks record them; resolutions in each
 project's committed `kblam.resolutions.jsonl` and the cached answers are keyed by state hashes. So a
-change to what `finding.fingerprint` or `jev_prompts.state_hash` computes, for any finding, is a
+change to what `finding.fingerprint` or `decider_prompts.state_hash` computes, for any finding, is a
 format change: `tests/test_fingerprint_v2.py` pins a fingerprint, and a new format needs its own
 length and a `kblam upgrade` step (SPEC.md §5.1, §7).
 
-**Nothing secret or textual goes into the logs.** The API key is held in `jev._Secret` and scrubbed
+**Nothing secret or textual goes into the logs.** The API key is held in `decider._Secret` and scrubbed
 from error messages. `calls.jsonl` and `checks.jsonl` record IDs, fingerprints and verdicts, never
 finding text.
 
-**The question wording belongs to the project.** The Jev questions live in each consuming project's
-`kblam.toml`. The code in `jev_prompts.py` owns only the option keys, the question types, the state
+**The question wording belongs to the project.** The decider questions live in each consuming project's
+`kblam.toml`. The code in `decider_prompts.py` owns only the option keys, the question types, the state
 shapes and `SHAPE_VERSION`. Changing any of those changes every project's prompt ids, which turns
 all of that project's reject verdicts into review items until it recalibrates, so treat such a change
 as a breaking one.

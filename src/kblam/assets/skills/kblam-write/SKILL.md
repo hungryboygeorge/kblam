@@ -27,7 +27,7 @@ yourself; with it true, only a person at a terminal approves a check: command.
    (`.kblam/staging/F-NNNN-<slug>.md`). To change an existing finding: `kblam edit F-NNNN`.
 2. Edit the staged file.
 3. `kblam put <staged file>`. It validates the knowledge base as it would be after the move, runs
-   the Jev check, moves the file in and regenerates `{{kb_root}}/INDEX.md`. On any refusal
+   the decider check, moves the file in and regenerates `{{kb_root}}/INDEX.md`. On any refusal
    `{{kb_root}}/` is unchanged and the staged file stays: fix it and put it again. Errors in your
    finding, or ones the move causes in others, refuse the put; errors that were already in other
    findings are printed as warnings and do not.
@@ -50,7 +50,7 @@ evidence:                      # at least one repo-relative path that exists
   - evidence/2026-09-22-sensor-type-ratio/
 depends_on: {F-0102: null}     # optional; put stamps F-0102's fingerprint (you assert you read it)
 anchors: ["0x1A2B3C"]          # optional; quoted strings
-quantities:                    # optional; code compares these, not Jev
+quantities:                    # optional; code compares these, not the decider
   - {name: type1/type0 curve ratio, value: 1.0017, unit: ratio}
 check: "uv run python evidence/2026-09-22-sensor-type-ratio/derived/ratio.py"   # optional; see Checks
 verified: 2026-09-22
@@ -80,7 +80,7 @@ Supporting detail after it.
 ## Refusals
 
 `kblam put` exits 1 for a K rule or a request kblam will not carry out, 3 when another kblam
-write held `.kblam/lock` too long (retry), and 4 for a Jev or quantity reject. Exit 2 means no
+write held `.kblam/lock` too long (retry), and 4 for a decider or quantity reject. Exit 2 means no
 usable `kblam.toml` or bad arguments. `kblam recheck` exits 1 when a check failed, could not run
 or is not approved (see "Checks").
 
@@ -102,7 +102,7 @@ prints with `--version`.
 | K11 | a `reported` finding quotes no retired document; `history/` cited as evidence; a finding depends on a `reported` one | see "Reported findings" |
 | K12 | a blockquote without a verbatim tag | tag it and copy the text exactly, or make it prose |
 
-Jev and quantity rejects (exit 4) report every verdict that fired, review ones included:
+Decider and quantity rejects (exit 4) report every verdict that fired, review ones included:
 `same_fact` (the existing finding already states this), `cannot_both_be_true` (probable conflict),
 `revision` (this reads as a correction), `quantity_conflict` (same quantity, different value).
 
@@ -257,7 +257,7 @@ change and every other field must be put as installed ("source-challenge-0001 ch
 edit; run kblam challenge edit source-challenge-0001 again" means another write replaced it). A use
 has no edit command: a changed use needs a new `kblam use review`, or `kblam review rebind` when
 only its bindings moved. `kblam review list` shows each record's status and whether its binding is
-still current; `kblam review list --open` shows the open ones. It lists review records, not Jev
+still current; `kblam review list --open` shows the open ones. It lists review records, not kblam
 items: `kblam items` lists those.
 
 **K13 to K15 refusals.** K13 is record integrity, K14 is an affected use, K15 is a task binding. A
@@ -287,7 +287,7 @@ Only errors fail `kblam validate`: a warning (exit 0) is not a failure, and a pe
 failure either. K14 warnings on findings you did not stage, change or create since the last commit
 are summarized in one count line; `kblam validate --all-warnings` lists them, and a current approved
 use settles its finding and challenge in every mode. When you commit, the pre-commit hook's `kblam
-validate --commit` also names in one line any Jev checks since the last commit that ran on the BM25
+validate --commit` also names in one line any decider checks since the last commit that ran on the BM25
 fallback instead of embeddings; that line is informational and refuses nothing.
 
 `kblam validate --commit` judges the index, what the commit will hold, not the working tree.
@@ -321,17 +321,17 @@ your new detail or correction, and put it; drop the new finding if nothing is le
 new finding is the wrong one, correct it. If two quantities measure different things, rename one.
 A `revision` reject means the same: rewrite the original finding instead of writing a correction.
 
-Do not reword the new finding until it gets past K9 or Jev. The reject means the fact is already
+Do not reword the new finding until it gets past K9 or the decider. The reject means the fact is already
 in the knowledge base. A reworded copy would put one fact in two findings that later drift apart,
 or leave two findings that contradict each other, and the next reader would find whichever one
 their search hits first. That is the failure kblam exists to stop; the check can be fooled by
 rewording, so passing it that way fixes nothing.
 
-A reject is not always right: Jev sometimes reads two findings that state distinct facts as one
-fact, or a direct statement as a correction, so each Jev verdict that refuses the put is also
+A reject is not always right: the decider sometimes reads two findings that state distinct facts as
+one fact, or a direct statement as a correction, so each decider verdict that refuses the put is also
 recorded as a rejected item (`R-…`) in `.kblam/review.jsonl` and printed with its ID. A rejected
 item is not in `{{kb_root}}/`, so it does not fail `kblam validate`: send the ID to the coordinator
-(or the librarian if one is deployed) and carry on. When Jev did misread it, they close it with
+(or the librarian if one is deployed) and carry on. When the decider did misread it, they close it with
 `kblam resolve R-… --distinct "<reason>"`, and putting the unchanged staged file then goes through.
 If you withdraw the finding instead (its staged copy is gone and it was never installed), the
 coordinator closes the item with `kblam resolve R-… --withdrawn "<reason>"`, adding
@@ -408,7 +408,7 @@ it was raised by an earlier check, audit or refused put; that is still the item 
   finding with the `review decide --status stale` command printed, which records the reason, then
   runs the rm or the renumber, then files each retired record whose question still applies again
   against the finding that remains. When it says to tell the user, stop and tell them.
-- `kblam resolve R-XXXXXXXX --distinct "<reason>"` only when Jev misread the item: two findings
+- `kblam resolve R-XXXXXXXX --distinct "<reason>"` only when the decider misread the item: two findings
   that state distinct facts, or, for a `revision` item, a finding that states a fact directly
   rather than correcting an earlier claim. The reason names what differs (component, operation,
   condition, model or quantity), or why it is not a correction, for a later reader. A
@@ -443,8 +443,8 @@ it was raised by an earlier check, audit or refused put; that is still the item 
 
 ## Unchecked items
 
-If Jev could not be reached, the write is accepted but unchecked, and `kblam validate` fails.
-Run `kblam check --pending` once Jev is reachable.
+If the decision model could not be reached, the write is accepted but unchecked, and `kblam validate`
+fails. Run `kblam check --pending` once the decision model is reachable.
 
 ## Checks
 
@@ -491,8 +491,8 @@ resetting `.kblam/` are their decision.
 
 A refusal, or a Stop hook or idle-check note, that says `.kblam/` holds state from before
 fingerprint v2, and a K1 error about an old-format (8-digit) `depends_on` stamp, mean the knowledge
-base or this machine predates kblam's current formats. Run `kblam upgrade`: it asks Jev nothing,
-and prints what it did. It keeps every closed line in the review log and prints, on its own line,
+base or this machine predates kblam's current formats. Run `kblam upgrade`: it asks the decision model
+nothing, and prints what it did. It keeps every closed line in the review log and prints, on its own line,
 any superseded item it re-keys while moving the log; the later item keeps the ID and stays open, so
 send that one with the rest. It re-stamps each old stamp whose target is unchanged; one it leaves
 means the target changed since: re-read the target, then `kblam ack`.

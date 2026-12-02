@@ -99,7 +99,7 @@ def test_an_error_the_move_introduces_in_another_finding_blocks(kb, capsys):
     assert out.rstrip().endswith(POINTER)
 
 
-def test_a_jev_reject_lists_old_errors_and_still_ends_with_the_skill_pointer(jkb, capsys):
+def test_a_decider_reject_lists_old_errors_and_still_ends_with_the_skill_pointer(jkb, capsys):
     jkb.add("F-0001", "motor", E1)
     jkb.write("findings/summary.md", "# stray\n")
     jkb.fake.relations[(E1, N)] = ("same_fact", 0.93, 0.91)
@@ -107,7 +107,7 @@ def test_a_jev_reject_lists_old_errors_and_still_ends_with_the_skill_pointer(jkb
     assert run(jkb, "put", str(stage(jkb, "F-0002", "drift", N))) == 4
     out = capsys.readouterr().out.splitlines()
     assert out[-2].startswith("kblam put: warning: K8 findings/summary.md: ")
-    assert out[-1].startswith("kblam put: rejected F-0002 by the Jev check") and out[-1].endswith(POINTER)
+    assert out[-1].startswith("kblam put: rejected F-0002 by the decider check") and out[-1].endswith(POINTER)
 
 
 def test_k3_on_other_findings_never_blocks_and_only_an_old_one_is_a_warning(kb):

@@ -1,10 +1,10 @@
-"""The Jev check (SPEC §6; M5): candidate pairs, quantity comparison and the §6.4 decision policy.
+"""The decider check (SPEC §6; M5): candidate pairs, quantity comparison and the §6.4 decision policy.
 
 Candidate selection (§6.1), scope gating and quantity comparison (§6.3) are code. Similar findings
 are scored by a local ollama embedding when one is available and by BM25 otherwise, with one
-mechanism for the whole check (§6.1 Choosing, M6.7). Jev is asked only the questions an enabled
-verdict reads: a KB whose `[jev.thresholds]` enables no verdict sends nothing, and only §6.3
-applies. A verdict that the committed resolutions (kblam.resolutions.jsonl, §6.4) cover is
+mechanism for the whole check (§6.1 Choosing, M6.7). The decider is asked only the questions an
+enabled verdict reads: a KB whose `[decider.thresholds]` enables no verdict sends nothing, and only
+§6.3 applies. A verdict that the committed resolutions (kblam.resolutions.jsonl, §6.4) cover is
 suppressed. Each check is logged to `.kblam/checks.jsonl` (IDs, fingerprints and verdicts; never
 finding text).
 """
@@ -20,30 +20,30 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
-from kblam import jev_prompts, resolutions
+from kblam import decider_prompts, resolutions
 from kblam.config import CONFIG_NAME, Config, ConfigError
-from kblam.embed import EmbedUnavailable, Embedder, probe, title_and_claim
-from kblam.finding import Finding, fingerprint, id_number, plain_data, split_scope
-from kblam.jev import (
+from kblam.decider import (
     CACHE_NAME,
     CallLog,
-    JevClient,
-    JevSettings,
-    JevUnavailable,
+    DeciderClient,
+    DeciderSettings,
+    DeciderUnavailable,
     PairCache,
     Side,
     cache_key,
-    jev_settings,
+    decider_settings,
 )
+from kblam.embed import EmbedUnavailable, Embedder, probe, title_and_claim
+from kblam.finding import Finding, fingerprint, id_number, plain_data, split_scope
 from kblam.rules import reported_label
 from kblam.view import KBView
 
 CHECK_LOG_NAME = "checks.jsonl"
-STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"  # jev.CallLog.write prepends `ts` in this form (UTC)
+STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"  # decider.CallLog.write prepends `ts` in this form (UTC)
 
 
 def fallback_checks_since(cfg: Config, since: float) -> list[str]:
-    """Finding IDs with a Jev check after `since` (epoch seconds) that ran on the BM25 fallback.
+    """Finding IDs with a decider check after `since` (epoch seconds) that ran on the BM25 fallback.
 
     The latest fallback record per finding decides; a later embedding record does not clear it, because
     the line's claim is that a check since `since` ran on the fallback. A fallback is `similarity`
@@ -116,7 +116,7 @@ class Threshold:
 
 @dataclass(frozen=True)
 class Policy:
-    """`[jev.thresholds]`. A verdict with no entry is disabled. Each question's thresholds hold for the
+    """`[decider.thresholds]`. A verdict with no entry is disabled. Each question's thresholds hold for the
     wording whose id they record (§6.2, §6.4): relation_prompt_id and revision_prompt_id, or, in a table
     written before M6.10, the combined prompt_id, which stands for both questions while it is current."""
 
@@ -142,32 +142,32 @@ class Policy:
 
 def _unit_number(where: str, value) -> float:
     if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 <= value <= 1:
-        raise ConfigError(f"{CONFIG_NAME}: [jev.thresholds] {where} must be a number from 0 to 1, got {value!r}")
+        raise ConfigError(f"{CONFIG_NAME}: [decider.thresholds] {where} must be a number from 0 to 1, got {value!r}")
     return float(value)
 
 
-# §6.2: the id of each question's wording, as `[jev.thresholds]` records it; (key, question, the default's id)
-QUESTION_IDS = (("relation_prompt_id", jev_prompts.RELATION_KEY, "6d79e4e0e409"),
-                ("revision_prompt_id", jev_prompts.REVISION_KEY, "d9a34c823fe3"))
+# §6.2: the id of each question's wording, as `[decider.thresholds]` records it; (key, question, the default's id)
+QUESTION_IDS = (("relation_prompt_id", decider_prompts.RELATION_KEY, "6d79e4e0e409"),
+                ("revision_prompt_id", decider_prompts.REVISION_KEY, "d9a34c823fe3"))
 
 
 def parse_policy(thresholds: dict) -> Policy:
-    """SPEC §9 `[jev.thresholds]`: served_model, the prompt ids, one inline table per verdict, and
+    """SPEC §9 `[decider.thresholds]`: served_model, the prompt ids, one inline table per verdict, and
     optional low_confidence_review. The prompt ids are relation_prompt_id and revision_prompt_id, one
     per question (§6.2), or the combined prompt_id recorded before M6.10, but not both styles. An
     enabled verdict needs served_model and the id of every question an enabled verdict reads."""
     if "prompt_version" in thresholds:
-        raise ConfigError(f"{CONFIG_NAME}: [jev.thresholds] prompt_version is gone: "
-                          f"{jev_prompts.PROMPT_MOVED}")
+        raise ConfigError(f"{CONFIG_NAME}: [decider.thresholds] prompt_version is gone: "
+                          f"{decider_prompts.PROMPT_MOVED}")
     allowed = ("served_model", "relation_prompt_id", "revision_prompt_id", "prompt_id", "low_confidence_review",
                *RELATION_VERDICTS, REVISION)
     unknown = sorted(set(thresholds) - set(allowed))
     if unknown:
-        raise ConfigError(f"{CONFIG_NAME}: unknown [jev.thresholds] key(s) {', '.join(unknown)}; "
+        raise ConfigError(f"{CONFIG_NAME}: unknown [decider.thresholds] key(s) {', '.join(unknown)}; "
                           f"allowed: {', '.join(allowed)}")
     per_question = [key for key, _question, _default in QUESTION_IDS if key in thresholds]
     if "prompt_id" in thresholds and per_question:
-        raise ConfigError(f"{CONFIG_NAME}: [jev.thresholds] records both prompt_id and "
+        raise ConfigError(f"{CONFIG_NAME}: [decider.thresholds] records both prompt_id and "
                           f"{' and '.join(per_question)}. prompt_id is the id of the whole prompt, recorded before "
                           f"each question had its own; record relation_prompt_id and revision_prompt_id (kblam "
                           f"prompt-id prints them) and delete prompt_id")
@@ -180,9 +180,9 @@ def parse_policy(thresholds: dict) -> Policy:
         if not isinstance(entry, dict) or set(entry) != set(need):
             shape = ("{ noul = 0.75, mode = \"reject\" }" if name == REVISION
                      else "{ p = 0.67, confidence = 0.59, mode = \"reject\" }")
-            raise ConfigError(f"{CONFIG_NAME}: [jev.thresholds] {name} must be {shape}")
+            raise ConfigError(f"{CONFIG_NAME}: [decider.thresholds] {name} must be {shape}")
         if entry["mode"] not in MODES:
-            raise ConfigError(f"{CONFIG_NAME}: [jev.thresholds] {name} mode must be one of "
+            raise ConfigError(f"{CONFIG_NAME}: [decider.thresholds] {name} mode must be one of "
                               f"{', '.join(MODES)}, got {entry['mode']!r}")
         numbers = {k: _unit_number(f"{name}.{k}", entry[k]) for k in need if k != "mode"}
         verdicts[name] = Threshold(mode=entry["mode"], **numbers)
@@ -195,19 +195,20 @@ def parse_policy(thresholds: dict) -> Policy:
                     thresholds.get("revision_prompt_id"))
     if policy.enabled:
         if not isinstance(served, str) or not served:
-            raise ConfigError(f"{CONFIG_NAME}: [jev.thresholds] served_model must name the served model "
+            raise ConfigError(f"{CONFIG_NAME}: [decider.thresholds] served_model must name the served model "
                               f"the thresholds were calibrated on, e.g. \"liquid/d1.3-ultra-20261130\"")
         if "prompt_id" in thresholds:  # the combined id stands for both questions
             if not isinstance(prompt, str) or not prompt:
-                raise ConfigError(f"{CONFIG_NAME}: [jev.thresholds] prompt_id must be the id of the prompt these "
+                raise ConfigError(f"{CONFIG_NAME}: [decider.thresholds] prompt_id must be the id of the prompt these "
                                   f"thresholds were calibrated on, as kblam prompt-id prints it, "
                                   f"e.g. \"4dda2f781f12\"")
             return policy
-        enabled = {jev_prompts.RELATION_KEY: policy.asks_relation, jev_prompts.REVISION_KEY: policy.asks_revision}
+        enabled = {decider_prompts.RELATION_KEY: policy.asks_relation,
+                   decider_prompts.REVISION_KEY: policy.asks_revision}
         for key, question, default in QUESTION_IDS:
             value = thresholds.get(key)
             if enabled[question] and (not isinstance(value, str) or not value):
-                raise ConfigError(f"{CONFIG_NAME}: [jev.thresholds] {key} must be the id of the prompt's "
+                raise ConfigError(f"{CONFIG_NAME}: [decider.thresholds] {key} must be the id of the prompt's "
                                   f"{question} question these thresholds were calibrated on, as kblam prompt-id "
                                   f"prints it (its \"{question}:\" line), e.g. \"{default}\"")
     return policy
@@ -389,7 +390,7 @@ class Candidate:
 class Selection:
     candidates: list[Candidate] = field(default_factory=list)       # scopes overlap, within the budget
     over_budget: list[Candidate] = field(default_factory=list)      # scopes overlap, ranked past the budget
-    different_scope: list[Candidate] = field(default_factory=list)  # disjoint scopes: Jev is not asked
+    different_scope: list[Candidate] = field(default_factory=list)  # disjoint scopes: the decider is not asked
 
 
 def _rank(c: Candidate) -> tuple:
@@ -590,9 +591,9 @@ class CheckResult:
     verdicts: list[Verdict] = field(default_factory=list)     # fired and not resolved as distinct
     suppressed: list[Verdict] = field(default_factory=list)   # fired, but a resolution covers it (§6.4)
     not_raised: list[NotRaised] = field(default_factory=list)  # restates on a linked or reported pair
-    unavailable: list[str] = field(default_factory=list)      # questions Jev could not answer, with the reason
+    unavailable: list[str] = field(default_factory=list)      # questions the decider could not answer, with the reason
     mismatch: str | None = None                               # re-calibration warning (§6.4)
-    jev_enabled: bool = True
+    decider_enabled: bool = True
 
     @property
     def rejected(self) -> list[Verdict]:
@@ -616,8 +617,8 @@ def _revision_key(new_state: str) -> tuple:
 
 
 def _question(verdict: str) -> str:
-    """The Jev question a Jev verdict answers (§6.2): `revision` its own, every other the relation's."""
-    return jev_prompts.REVISION_KEY if verdict == REVISION else jev_prompts.RELATION_KEY
+    """The decider question a decider verdict answers (§6.2): `revision` its own, every other the relation's."""
+    return decider_prompts.REVISION_KEY if verdict == REVISION else decider_prompts.RELATION_KEY
 
 
 def not_raised_rule(cfg: Config, existing: Finding, new: Finding) -> tuple[str, str] | None:
@@ -651,13 +652,13 @@ class Checker:
 
     def __init__(self, cfg: Config, client_factory=None):
         self.cfg = cfg
-        self.settings: JevSettings = jev_settings(cfg)
+        self.settings: DeciderSettings = decider_settings(cfg)
         self.policy = parse_policy(self.settings.thresholds)
         self.cache = PairCache(cfg.state_dir / CACHE_NAME)
         self.log = CallLog(cfg.state_dir / CHECK_LOG_NAME)
-        self._factory = client_factory or JevClient
-        self._client: JevClient | None = None
-        self._answers: dict[tuple, object] = {}   # key -> RelationResult | RevisionResult | JevUnavailable
+        self._factory = client_factory or DeciderClient
+        self._client: DeciderClient | None = None
+        self._answers: dict[tuple, object] = {}   # key -> RelationResult | RevisionResult | DeciderUnavailable
         self._corpus: Corpus | None = None        # BM25 statistics, for the last view selected against
         self._embedder: Embedder | None = None    # set once the embedding mechanism is chosen
         self._embedding: bool | None = None       # None until the choice is made
@@ -667,7 +668,7 @@ class Checker:
         return self
 
     def _side(self, finding: Finding) -> Side:
-        """`finding` as Jev sees it, with its fingerprint under this KB's scope separator (SPEC §5.1)."""
+        """`finding` as the decider sees it, with its fingerprint under this KB's scope separator (SPEC §5.1)."""
         return Side.of(finding, self.cfg.scope_separator)
 
     def __exit__(self, *exc) -> None:
@@ -678,7 +679,7 @@ class Checker:
             self._client.close()
             self._client = None
 
-    def client(self) -> JevClient:
+    def client(self) -> DeciderClient:
         if self._client is None:
             self._client = self._factory(self.cfg)
         return self._client
@@ -686,8 +687,8 @@ class Checker:
     # --- asking ---------------------------------------------------------------------------------
 
     def _ask(self, relation_pairs: list[tuple[Side, Side]], revisions: list[Side], *, progress=None) -> None:
-        """Ask every question this checker has no answer to yet, once per state: sides that Jev sees
-        alike share an answer (§6.5). A failed question keeps its JevUnavailable, so put does not retry
+        """Ask every question this checker has no answer to yet, once per state: sides that the decider sees
+        alike share an answer (§6.5). A failed question keeps its DeciderUnavailable, so put does not retry
         it under the lock; `check --pending` retries it.
 
         `progress(phase, done, total)`, when given, is called before a phase and after each batch of
@@ -799,7 +800,7 @@ class Checker:
         """§6.4 Model or prompt mismatch, for a check that used answers to the questions `asked`
         ("relation", "revision") from the models `served`: the questions whose verdicts are demoted to
         review, and the warning naming what differs. A served model other than the thresholds' demotes
-        every Jev verdict of the check; a question whose wording has another id than the one recorded for
+        every decider verdict of the check; a question whose wording has another id than the one recorded for
         it demotes only that question's (§6.2). A combined prompt_id, recorded before M6.10, vouches for
         both questions while it is the current prompt's id, and for neither once it is not."""
         policy, settings = self.policy, self.settings
@@ -812,8 +813,8 @@ class Checker:
                 demoted |= asked
         else:
             for question, current, recorded in (
-                    (jev_prompts.RELATION_KEY, settings.relation_prompt_id, policy.relation_prompt_id),
-                    (jev_prompts.REVISION_KEY, settings.revision_prompt_id, policy.revision_prompt_id)):
+                    (decider_prompts.RELATION_KEY, settings.relation_prompt_id, policy.relation_prompt_id),
+                    (decider_prompts.REVISION_KEY, settings.revision_prompt_id, policy.revision_prompt_id)):
                 if question in asked and current != recorded:
                     problems.append(f"{question} prompt {current} (thresholds: {recorded})")
                     demoted.add(question)
@@ -824,16 +825,16 @@ class Checker:
         if not problems:
             return set(), None
         if demoted == asked:
-            effect = "No Jev verdict of this check rejects: every one that fires is a review item"
-        elif jev_prompts.RELATION_KEY in demoted:
+            effect = "No decider verdict of this check rejects: every one that fires is a review item"
+        elif decider_prompts.RELATION_KEY in demoted:
             effect = (f"No verdict of the relation question ({', '.join(RELATION_VERDICTS)}) rejects: every one "
                       f"that fires is a review item. The revision question's thresholds still apply")
         else:
             effect = ("No revision verdict rejects: one that fires is a review item. The relation question's "
                       "thresholds still apply")
-        return demoted, (f"the [jev.thresholds] in {CONFIG_NAME} were calibrated on {policy.served_model}, but "
+        return demoted, (f"the [decider.thresholds] in {CONFIG_NAME} were calibrated on {policy.served_model}, but "
                          f"this check used {' and '.join(problems)}. {effect}. Re-calibrate (SPEC §10) and "
-                         f"update [jev.thresholds]")
+                         f"update [decider.thresholds]")
 
     def _relation_verdicts(self, existing: Side, new: Side, answer) -> list[Verdict]:
         winner, confidence = answer.winner, answer.confidence
@@ -891,7 +892,7 @@ class Checker:
         order, for the earlier-distinct lookup (§6.4, M6.12)."""
         served: set[str] = set()
         asked: set[str] = set()    # the questions whose answers this check used
-        jev_fired: list[Verdict] = []
+        decider_fired: list[Verdict] = []
         fired: list[Verdict] = []
         for existing_finding, conflicts in pairs:
             existing = self._side(existing_finding)
@@ -900,33 +901,33 @@ class Checker:
                                new_state=new.state_hash, existing_state=existing.state_hash)
                        for q in conflicts]
             answer = self._answers.get(_relation_key(existing.state_hash, new.state_hash))
-            if isinstance(answer, JevUnavailable):
+            if isinstance(answer, DeciderUnavailable):
                 result.unavailable.append(f"relation {new.finding_id} vs {existing.finding_id}: {answer}")
             elif answer is not None:
                 served.add(answer.call.served_model)
-                asked.add(jev_prompts.RELATION_KEY)
+                asked.add(decider_prompts.RELATION_KEY)
                 relation = self._relation_verdicts(existing, new, answer)
                 if not relation and not on_pair:
                     relation = self._low_confidence(existing, new, answer)
-                jev_fired += relation
+                decider_fired += relation
             fired += on_pair
         if ask_revision:
             answer = self._answers.get(_revision_key(new.state_hash))
-            if isinstance(answer, JevUnavailable):
+            if isinstance(answer, DeciderUnavailable):
                 result.unavailable.append(f"revision {new.finding_id}: {answer}")
             elif answer is not None:
                 served.add(answer.call.served_model)
-                asked.add(jev_prompts.REVISION_KEY)
+                asked.add(decider_prompts.REVISION_KEY)
                 threshold = self.policy.verdicts[REVISION]
                 if answer.noul >= threshold.noul:
-                    jev_fired.append(Verdict(REVISION, threshold.mode, new.finding_id, new.fingerprint, None, None,
-                                             _message(REVISION, None), noul=answer.noul,
-                                             new_state=new.state_hash))
+                    decider_fired.append(Verdict(REVISION, threshold.mode, new.finding_id, new.fingerprint,
+                                                 None, None, _message(REVISION, None), noul=answer.noul,
+                                                 new_state=new.state_hash))
 
         demoted, result.mismatch = self._mismatch(served, asked)
-        jev_fired = [replace(v, mode="review") if _question(v.verdict) in demoted else v for v in jev_fired]
+        decider_fired = [replace(v, mode="review") if _question(v.verdict) in demoted else v for v in decider_fired]
         findings = {existing_finding.file_id: existing_finding for existing_finding, _c in pairs}
-        for verdict in fired + jev_fired:
+        for verdict in fired + decider_fired:
             rule = self._not_raised(verdict, findings, new_finding)
             if rule is not None:  # a resolved and filtered verdict is printed once, as not raised
                 result.not_raised.append(rule)
@@ -943,10 +944,10 @@ class Checker:
                 result.verdicts.append(verdict)
 
     def check(self, view: KBView, finding: Finding, command: str) -> CheckResult:
-        """Candidates, quantity comparison, Jev questions and the §6.4 decision for `finding` against
+        """Candidates, quantity comparison, decider questions and the §6.4 decision for `finding` against
         the other findings in `view`. Reject verdicts are returned as such; callers that cannot
         refuse a write (check, audit) record them as review items."""
-        ledger = resolutions.load(self.cfg)  # a damaged log stops the check before Jev
+        ledger = resolutions.load(self.cfg)  # a damaged log stops the check before the decider
         resolved = resolutions.by_key(ledger)
         selection = self.select(view, finding)
         new = self._side(finding)
@@ -955,7 +956,7 @@ class Checker:
                              candidates=[c.finding_id for c in selection.candidates],
                              over_budget=[c.finding_id for c in selection.over_budget],
                              different_scope=[c.finding_id for c in selection.different_scope],
-                             jev_enabled=self.policy.enabled)
+                             decider_enabled=self.policy.enabled)
         if self.policy.enabled:
             self._ask(*self._questions(finding, selection))
         tolerance = self.settings.quantity_rel_tolerance
@@ -979,7 +980,7 @@ class Checker:
         """`kblam audit`: ask every candidate pair and revision question that has no cache entry for the
         current state hashes, model and question's prompt id (§6.5), and decide on those. A pair counts
         as asked when either direction is cached; a new pair is asked with the higher ID as `new`."""
-        ledger = resolutions.load(self.cfg)  # a damaged log stops the audit before Jev
+        ledger = resolutions.load(self.cfg)  # a damaged log stops the audit before the decider
         resolved = resolutions.by_key(ledger)
         findings = [f for f in view.findings if f.ok and f.file_id]
         expected = self.settings.expected_served_model
@@ -1028,7 +1029,7 @@ class Checker:
         record = {
             "kind": "check", "command": result.command, "finding_id": result.finding_id,
             "fingerprint": result.fingerprint, "similarity": result.similarity,
-            "jev_enabled": result.jev_enabled,
+            "decider_enabled": result.decider_enabled,
             "different_scope": result.different_scope, "over_budget": result.over_budget,
             "verdicts": [{"verdict": v.verdict, "mode": v.mode, "existing_id": v.existing_id,
                           "existing_fp": v.existing_fp, "p": v.p, "confidence": v.confidence, "noul": v.noul}

@@ -12,10 +12,10 @@ state hash. What was recorded before is migrated here, under the lock:
   to v2; resolutions recorded in pairs.sqlite move into kblam.resolutions.jsonl, keyed by state hash; cached
   answers under the current wording move to per-question prompt ids and state hashes.
 
-It prints the per-question prompt ids for a person to record in `[jev.thresholds]` and never edits
+It prints the per-question prompt ids for a person to record in `[decider.thresholds]` and never edits
 kblam.toml. Until a machine's state is upgraded, `old_state` names what is old, and the commands that would
 read it as changes refuse (every open item would close, every finding would be checked again); the Stop hook
-notes it instead. Nothing here asks Jev.
+notes it instead. Nothing here asks the decision model.
 """
 
 from __future__ import annotations
@@ -32,8 +32,8 @@ from pathlib import Path
 from kblam import registry, resolutions, review
 from kblam.config import Config
 from kblam.finding import FILENAME_RE, Finding, fingerprint, fingerprint_v1, is_v1_fingerprint, parse_finding
-from kblam.jev import CACHE_NAME, JevSettings, PairCache, Side, jev_settings, question_prompt_id
-from kblam.jev_prompts import RELATION_KEY, REVISION_KEY
+from kblam.decider import CACHE_NAME, DeciderSettings, PairCache, Side, decider_settings, question_prompt_id
+from kblam.decider_prompts import RELATION_KEY, REVISION_KEY
 from kblam.lock import kb_lock
 from kblam.store import atomic_write, display_path, edit_base_path, stamp_dependency
 from kblam.treehash import clean_before_v2, read_recorded, record_after_write_v2, tree_digest
@@ -130,21 +130,21 @@ def old_state_problem(stale: list[str]) -> str:
     """Why a command will not read old-format state, and what fixes it."""
     return (f".kblam/ on this machine holds state recorded before fingerprint v2 ({'; '.join(stale)}). Read "
             f"now, every open item would close as if its finding had changed and every finding would be checked "
-            f"with Jev again, so it is migrated first: run kblam upgrade (SPEC §7)")
+            f"with the decision model again, so it is migrated first: run kblam upgrade (SPEC §7)")
 
 
 # --- the upgrade -------------------------------------------------------------------------------------
 
 
 def upgrade(cfg: Config) -> UpgradeResult:
-    """`kblam upgrade` (SPEC §7): the steps in this module's docstring, under the lock. A [jev] table that does
-    not load is a ConfigError before anything is written."""
-    settings = jev_settings(cfg)
+    """`kblam upgrade` (SPEC §7): the steps in this module's docstring, under the lock. A [decider] table that
+    does not load is a ConfigError before anything is written."""
+    settings = decider_settings(cfg)
     with kb_lock(cfg, "upgrade"):
         return _upgrade(cfg, settings)
 
 
-def _upgrade(cfg: Config, settings: JevSettings) -> UpgradeResult:
+def _upgrade(cfg: Config, settings: DeciderSettings) -> UpgradeResult:
     # What can refuse is read before anything is written, so a refused upgrade leaves everything as it was: a
     # damaged review.jsonl or kblam.resolutions.jsonl, or a cache keyed by the integer prompt_version of old.
     items = review.load_items(cfg)
@@ -228,7 +228,7 @@ def _upgrade(cfg: Config, settings: JevSettings) -> UpgradeResult:
     # 7. the prompt ids, for a person to record, while the combined prompt_id vouches for this wording: one that
     # does not means the thresholds were calibrated on other wording, and recording the current ids would apply
     # them to wording nobody calibrated (SPEC §6.4)
-    thresholds = cfg.jev.get("thresholds") if isinstance(cfg.jev, dict) else None
+    thresholds = cfg.decider.get("thresholds") if isinstance(cfg.decider, dict) else None
     if isinstance(thresholds, dict) and "prompt_id" in thresholds:
         if thresholds["prompt_id"] == settings.prompt_id:
             result.prompt_ids = (settings.relation_prompt_id, settings.revision_prompt_id)
@@ -370,7 +370,7 @@ def _move_resolutions(cfg: Config, conn, readable: dict[str, Finding], separator
     conn.execute("DELETE FROM distinct_pairs")
 
 
-def _rekey_answers(conn, settings: JevSettings, readable: dict[str, Finding], separator: str,
+def _rekey_answers(conn, settings: DeciderSettings, readable: dict[str, Finding], separator: str,
                    result: UpgradeResult) -> None:
     """Cached answers written before M6.10 are keyed by the combined prompt id and v1 fingerprints. One under
     the current wording whose sides are current findings moves to its question's own prompt id and the sides'

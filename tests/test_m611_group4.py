@@ -11,10 +11,10 @@ key text), the files changed and the validation result afterwards, and names the
 criterion it demonstrates.
 
 A refused record put and a read-only command change nothing. A refused finding put may initialize the
-Jev pair cache under `.kblam/` (kblam's own cache, outside both roots) when its Checker is
+decider pair cache under `.kblam/` (kblam's own cache, outside both roots) when its Checker is
 constructed; `findings/`, the review root, the registry and `tree.hash` stay unchanged.
 Offline and deterministic: `frozen_today` pins `created` and a decision's `date`, and the fixture KB
-enables no Jev verdict, so no request leaves the machine.
+enables no decider verdict, so no request leaves the machine.
 """
 
 from __future__ import annotations
@@ -39,11 +39,11 @@ TREE_HASH = ".kblam/tree.hash"
 PAIR_CACHE = ".kblam/pairs.sqlite"
 FINDING_PATH = "findings/calibration/F-0001-ratio.md"     # F-0001 as `quoting_finding` installs it
 SENSOR_PATH = "findings/calibration/F-0001-sensor.md"     # F-0001 as `kb.add(..., "sensor", ...)` does
-# kblam's caches and journals under .kblam/, written by any put that runs the Jev check (the pair
+# kblam's caches and journals under .kblam/, written by any put that runs the decider check (the pair
 # cache, the check and review journals). They are not one of the two roots the §5.2.6 rules cover.
-JEV_STATE = {PAIR_CACHE, ".kblam/checks.jsonl", ".kblam/review.jsonl"}
-JEV_NOTE = ("kblam put: [jev.thresholds] enables no Jev verdict, so Jev was not asked "
-            "(quantities were compared)")
+DECIDER_STATE = {PAIR_CACHE, ".kblam/checks.jsonl", ".kblam/review.jsonl"}
+DECIDER_NOTE = ("kblam put: [decider.thresholds] enables no decider verdict, so the decider was not asked "
+                "(quantities were compared)")
 
 
 # --- driving the CLI, one bracketed call at a time ------------------------------------------------
@@ -379,7 +379,7 @@ def test_a_new_finding_quoting_a_confirmed_assertion_is_refused(kb, source_repo)
     no --by). Exit 1: a new excerpt cannot quote a confirmed challenge's assertion in schema 1, even
     for its raw bytes, because the use that would cover it binds an installed finding. Diagnostics: the
     K14 same-bytes error at the staged file, and "kblam put: rejected F-0001 (1 error(s)); findings/ is
-    unchanged…". Files changed: the Jev pair cache alone — findings/, the review root, the registry and
+    unchanged…". Files changed: the decider pair cache alone — findings/, the review root, the registry and
     tree.hash are untouched — and the staged file stays. validate afterwards: exit 0. Acceptance 2."""
     confirmed_challenge(kb, source_repo)
     validate(kb, source_repo, code=0, out="kblam validate: OK (0 findings)\n")
@@ -419,7 +419,7 @@ def test_a_body_only_edit_is_accepted_and_lists_the_use_it_makes_stale(kb, sourc
 
     with cli(kb, source_repo,
              {FINDING_PATH, TREE_HASH, rel(kb, staged),
-              f"{FINDINGS_STAGING}/F-0001.edit-base.json"} | JEV_STATE,
+              f"{FINDINGS_STAGING}/F-0001.edit-base.json"} | DECIDER_STATE,
              "put", str(staged)) as run:
         assert run.code == 0
         now = sha_of(kb, FINDING_PATH)
@@ -430,7 +430,7 @@ def test_a_body_only_edit_is_accepted_and_lists_the_use_it_makes_stale(kb, sourc
             f"K14 {rel(kb, staged)}:{staged_line}: {same_bytes_message(source_repo)}",
             "kblam put: done, but kblam validate still fails (1 error(s) listed above that this put "
             "did not refuse)")
-        assert run.err == text(JEV_NOTE)
+        assert run.err == text(DECIDER_NOTE)
 
     assert not staged.exists()
     validate(kb, source_repo, code=1, out=text(
@@ -456,7 +456,7 @@ def test_a_reviewer_rebinds_the_use_the_edit_made_stale_and_validate_is_clean(kb
 
     with cli(kb, source_repo,
              {FINDING_PATH, TREE_HASH, rel(kb, staged),
-              f"{FINDINGS_STAGING}/F-0001.edit-base.json"} | JEV_STATE,
+              f"{FINDINGS_STAGING}/F-0001.edit-base.json"} | DECIDER_STATE,
              "put", str(staged)) as run:
         assert run.code == 0
         now = sha_of(kb, FINDING_PATH)
@@ -467,7 +467,7 @@ def test_a_reviewer_rebinds_the_use_the_edit_made_stale_and_validate_is_clean(kb
             f"K14 {rel(kb, staged)}:{staged_line}: {same_bytes_message(source_repo)}",
             "kblam put: done, but kblam validate still fails (1 error(s) listed above that this put "
             "did not refuse)")
-        assert run.err == text(JEV_NOTE)
+        assert run.err == text(DECIDER_NOTE)
     validate(kb, source_repo, code=1, out=text(
         f"K14 {FINDING_PATH}:{excerpt_line(kb.root / FINDING_PATH)}: {same_bytes_message(source_repo)}",
         stale_use_warning(now, bound),
@@ -507,7 +507,7 @@ def test_a_finding_put_with_an_open_task_lists_the_task_it_makes_stale(kb, sourc
 
     with cli(kb, source_repo,
              {SENSOR_PATH, TREE_HASH, rel(kb, staged),
-              f"{FINDINGS_STAGING}/F-0001.edit-base.json"} | JEV_STATE,
+              f"{FINDINGS_STAGING}/F-0001.edit-base.json"} | DECIDER_STATE,
              "put", str(staged)) as run:
         assert run.code == 0
         assert run.out == text(
@@ -516,7 +516,7 @@ def test_a_finding_put_with_an_open_task_lists_the_task_it_makes_stale(kb, sourc
             k15_binding_line(kb, SENSOR_PATH, bound),
             "kblam put: done, but kblam validate still fails (1 error(s) listed above that this put "
             "did not refuse)")
-        assert run.err == text(JEV_NOTE)
+        assert run.err == text(DECIDER_NOTE)
 
     validate(kb, source_repo, code=1, out=text(
         k15_binding_line(kb, SENSOR_PATH, bound),
@@ -542,7 +542,7 @@ def test_a_finding_put_with_an_already_stale_task_is_accepted(kb, source_repo):
 
     with cli(kb, source_repo,
              {SENSOR_PATH, TREE_HASH, rel(kb, staged),
-              f"{FINDINGS_STAGING}/F-0001.edit-base.json"} | JEV_STATE,
+              f"{FINDINGS_STAGING}/F-0001.edit-base.json"} | DECIDER_STATE,
              "put", str(staged)) as run:
         assert run.code == 0
         assert run.out == text(
@@ -550,7 +550,7 @@ def test_a_finding_put_with_an_already_stale_task_is_accepted(kb, source_repo):
             k15_binding_line(kb, SENSOR_PATH, bound),
             "kblam put: done, but kblam validate still fails (1 error(s) listed above that this put "
             "did not refuse)")
-        assert run.err == text(JEV_NOTE)
+        assert run.err == text(DECIDER_NOTE)
 
     validate(kb, source_repo, code=1, out=text(
         k15_binding_line(kb, SENSOR_PATH, bound),
@@ -576,8 +576,8 @@ def test_a_finding_put_with_a_retired_task_is_accepted_and_raises_nothing(kb, so
 
     call(kb, source_repo,
          {SENSOR_PATH, TREE_HASH, rel(kb, staged), f"{FINDINGS_STAGING}/F-0001.edit-base.json"}
-         | JEV_STATE,
-         "put", str(staged), err=text(JEV_NOTE),
+         | DECIDER_STATE,
+         "put", str(staged), err=text(DECIDER_NOTE),
          out=f"kblam put: F-0001 -> {SENSOR_PATH}\n")
 
     validate(kb, source_repo, code=0, out="kblam validate: OK (1 findings)\n")
@@ -618,7 +618,7 @@ def test_a_record_put_whose_own_record_fails_is_refused(kb, source_repo):
     error is owned by source-challenge-0001, which the put acts on. Diagnostics: the K13 error at the record's
     proposition line, at the staged file's own display path, and "kblam put: rejected source-challenge-0001 (1
     error(s)); research-review/ is unchanged…". Files changed: none at all — no record, no index, no
-    registry, no tree.hash, not even the Jev pair cache a finding put writes — and the staged file
+    registry, no tree.hash, not even the decider pair cache a finding put writes — and the staged file
     stays. validate afterwards: exit 0. Acceptance 2."""
     staged = challenge_new(kb, source_repo, by="reviewer-a")
     fill(staged, **{**sc_fields(), "proposition": ""})

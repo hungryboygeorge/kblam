@@ -1,5 +1,5 @@
 """Merging a finding whose fact another finding already states: what `kblam put` refuses while the
-duplicate is still installed (K9, and a Jev `same_fact` reject), the sequence the kblam-write skill
+duplicate is still installed (K9, and a decider `same_fact` reject), the sequence the kblam-write skill
 gives, and the sequence `kblam rm`'s refusal for a linked finding gives — both remove the other
 finding before the put. Each refusal's exit status and whole output are pinned, and every command a
 refusal or the skill names is run in the state it names and succeeds (D49)."""
@@ -14,7 +14,7 @@ from test_check import jkb  # noqa: F401 (jkb is a fixture)
 A_CLAIM = "The platen lamp is driven from the main controller's J3 header."
 B_CLAIM = "The platen lamp is switched by the main controller, not by a separate power board."
 # A's claim after the merge: it states B's fact in other words, so K9 does not read the two as one
-# claim but Jev does. A_NEW_K9 is B's claim exactly, which K9 refuses.
+# claim but the decider does. A_NEW_K9 is B's claim exactly, which K9 refuses.
 A_NEW = "The main controller switches the platen lamp; there is no separate power board for it."
 A_NEW_K9 = B_CLAIM
 # A's claim after the merge when it adds B's detail without stating B's fact: nothing is refused.
@@ -94,7 +94,7 @@ def test_k9_refuses_the_put_that_states_the_installed_duplicate(kb):
 
 
 def test_a_same_fact_reject_refuses_the_put_that_states_the_installed_duplicate(jkb):
-    """Jev reads A's edited claim as B's fact, so the put exits 4, raises a rejected item, and its text
+    """The decider reads A's edited claim as B's fact, so the put exits 4, raises a rejected item, and its text
     also sends the author to B."""
     pair(jkb)
     jkb.fake.relations[(B_CLAIM, A_NEW)] = ("same_fact", 0.93, 0.91)
@@ -110,7 +110,7 @@ def test_a_same_fact_reject_refuses_the_put_that_states_the_installed_duplicate(
         f"edit F-0020 instead (kblam edit F-0020). The put was refused: send {rid} to the librarian, which "
         f'resolves it only when the two findings state distinct facts (kblam resolve {rid} --distinct '
         f'"<reason>")\n'
-        f"kblam put: rejected F-0012 by the Jev check (1 reject verdict(s)); findings/ is unchanged. Fix every "
+        f"kblam put: rejected F-0012 by the decider check (1 reject verdict(s)); findings/ is unchanged. Fix every "
         f"verdict above and put it again. The recorded item(s) are listed by kblam items. {POINTER}\n")
 
 
@@ -218,7 +218,7 @@ def test_the_linked_rm_sequence_succeeds_for_a_k9_duplicate(kb):
 
 
 def test_the_linked_rm_sequence_succeeds_for_a_same_fact_duplicate(jkb):
-    """Jev variant: Jev reads A's edited claim as B's fact, so the put the old text named first exited 4
+    """Decider variant: the decider reads A's edited claim as B's fact, so the put the old text named first exited 4
     while B was installed. The removal comes first now, so the put never meets the verdict."""
     ct, err = linked(jkb)
     assert "run kblam rm F-0020 --merged-into F-0012, then kblam put that copy" in err

@@ -2,10 +2,10 @@
 §6.5, §7; M5).
 
 One JSON object per line, one line per item. A `review` item is a verdict that fired in review mode
-(or a reject verdict found on a finding already in the tree); a `rejected` item is a Jev reject
+(or a reject verdict found on a finding already in the tree); a `rejected` item is a decider reject
 verdict that refused a `put` (§6.4) — its finding is staged, so it is not in the tree and never
 fails `validate`; an `unchecked` item is a finding whose check could not get an answer to every
-Jev question. An open review or unchecked item makes `kblam validate` fail. Items close
+decider question. An open review or unchecked item makes `kblam validate` fail. Items close
 automatically when a side's fingerprint changes (the put of the edited finding re-checks the
 pair), by `kblam resolve --distinct`, or, for unchecked items, when a check of that finding gets
 every answer. A rejected item closes when a put of its finding succeeds or its staged fingerprint
@@ -27,13 +27,13 @@ from kblam.check import (CONFLICT, QUANTITY_CONFLICT, RESTATES, REVISION, SAME_F
 from kblam.config import Config
 from kblam.finding import (FILENAME_RE, ID_RE, Finding, fingerprint, fingerprint_as, id_number, is_v1_fingerprint,
                            parse_finding)
-from kblam.jev import CACHE_NAME, PairCache, Side
+from kblam.decider import CACHE_NAME, PairCache, Side
 from kblam.view import KBView, load_view
 from kblam.writes import locked
 
 REVIEW_NAME = "review.jsonl"
-# §6.4: the Jev verdicts that refuse a write. `quantity_conflict` is code, not Jev, and records nothing.
-JEV_REJECTS = (SAME_FACT, CONFLICT, REVISION)
+# §6.4: the decider verdicts that refuse a write. `quantity_conflict` is code, not the decider, and records nothing.
+DECIDER_REJECTS = (SAME_FACT, CONFLICT, REVISION)
 
 
 def _now() -> str:
@@ -78,8 +78,8 @@ class ReviewItem:
 
     def describe(self, withdrawable: bool = False) -> str:
         if self.kind == "unchecked":
-            return (f"unchecked {self.id} {self.new_id}: {self.message}; run kblam check --pending once Jev "
-                    f"is reachable")
+            return (f"unchecked {self.id} {self.new_id}: {self.message}; run kblam check --pending once the "
+                    f"decision model is reachable")
         who = self.new_id + (f" vs {self.existing_id}" if self.existing_id else "")
         scores = ", ".join(f"{k} {v:.2f}" for k, v in (("p", self.p), ("confidence", self.confidence),
                                                        ("noul", self.noul)) if v is not None)
@@ -133,7 +133,7 @@ def review_item(v: Verdict) -> ReviewItem:
 
 
 def rejected_item(v: Verdict) -> ReviewItem:
-    """A Jev reject verdict that refused a `put` (§6.4). The finding is staged, so this item is
+    """A decider reject verdict that refused a `put` (§6.4). The finding is staged, so this item is
     recorded and printed but never fails `validate`; only a put of the finding closes it. It carries
     the sides' state hashes, so it can be resolved while its finding is not in the tree."""
     return ReviewItem(_item_id(v), "rejected", "open", v.new_id, v.new_fp, v.existing_id, v.existing_fp, v.verdict,
@@ -144,7 +144,7 @@ def rejected_item(v: Verdict) -> ReviewItem:
 def unchecked_item(result: CheckResult) -> ReviewItem:
     item_id = "U-" + _short_hash([result.finding_id, result.fingerprint])
     reasons = sorted({line.split(": ", 1)[-1] for line in result.unavailable})
-    message = (f"Jev could not answer {len(result.unavailable)} question(s) for this finding "
+    message = (f"the decision model could not answer {len(result.unavailable)} question(s) for this finding "
                f"({'; '.join(reasons)})")
     return ReviewItem(item_id, "unchecked", "open", result.finding_id, result.fingerprint, message=message,
                       created=_now())
@@ -352,7 +352,7 @@ def record(cfg: Config, view: KBView, results: list[CheckResult], *, reject_as_r
             for item in items:
                 if item.open and item.kind == "unchecked" and item.new_id == result.finding_id:
                     item.close("checked")
-            if result.jev_enabled:
+            if result.decider_enabled:
                 cache.mark_checked(result.finding_id, result.fingerprint)
         out.append(Recorded(result, opened, unchecked, closed))
     reconcile(items, current_fingerprints(view))
@@ -361,7 +361,7 @@ def record(cfg: Config, view: KBView, results: list[CheckResult], *, reject_as_r
 
 
 def record_rejected(cfg: Config, check: CheckResult) -> list[ReviewItem]:
-    """`put` was refused by the Jev check (§6.4): record each rejecting verdict as a rejected item and
+    """`put` was refused by the decider check (§6.4): record each rejecting verdict as a rejected item and
     close the finding's open rejected items raised at another fingerprint of the staged file. An item
     already open on the same verdict, pair and kind is left as it stands, except that one recorded before
     M6.10 gains the sides' state hashes, which resolving it needs; an open line of another kind at the
@@ -374,7 +374,7 @@ def record_rejected(cfg: Config, check: CheckResult) -> list[ReviewItem]:
     items = load_items(cfg)
     reopened, closed, stamped = [], [], False
     for verdict in check.verdicts:
-        if verdict.mode != "reject" or verdict.verdict not in JEV_REJECTS:
+        if verdict.mode != "reject" or verdict.verdict not in DECIDER_REJECTS:
             continue
         item = rejected_item(verdict)
         previous = next((i for i in items if i.id == item.id and i.open), None)
@@ -456,7 +456,7 @@ def check_findings(cfg: Config, ids: list[str] | None, *, command: str = "check"
         if not ids:
             targets = [f for f in by_id.values()
                        if not checker.cache.was_checked(f.file_id, fingerprint(f, cfg.scope_separator))]
-        results = [checker.check(view, f, command) for f in targets]  # Jev is asked outside the lock
+        results = [checker.check(view, f, command) for f in targets]  # the decider is asked outside the lock
     with locked(cfg, command, mutating=False):
         return record(cfg, load_view(cfg), results, reject_as_review=True)
 
@@ -488,7 +488,7 @@ def _state_in_tree(cfg: Config, item: ReviewItem, findings: dict[str, Finding], 
                    finding_id: str, fp: str, *, withdraw_hint: bool = False) -> str:
     """The state hash of one side of an item recorded before M6.10, which carries none: the state of
     `finding_id` in the tree, when it is there at the item's fingerprint. The fingerprint covers the
-    claim and the scope, so that is the state Jev was asked about."""
+    claim and the scope, so that is the state the decider was asked about."""
     if fps.get(finding_id) == fp:
         return Side.of(findings[finding_id], "").state_hash  # the state hash reads no fingerprint
     staged = _staged_finding(cfg, finding_id)
@@ -563,7 +563,7 @@ def _staged_matches(cfg: Config, path: Path, recorded: str) -> bool:
 
 def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
             reaffirm: bool = False, withdrawn: bool = False, merged_into: str | None = None) -> list[ReviewItem]:
-    """`kblam resolve <id> --distinct "<reason>"`: close a review or rejected item that Jev misread and
+    """`kblam resolve <id> --distinct "<reason>"`: close a review or rejected item the decider misread and
     append its resolution to the committed kblam.resolutions.jsonl (§6.4 Resolutions), so its sides are
     not raised again, on any clone, until a claim or scope changes: `distinct` on both sides' (ID, state
     hash) for an item on a pair, `not_revision` on the finding's side for a `revision` item. A rejected
@@ -573,7 +573,7 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
 
     With `reaffirm` and no `reason`, `kblam resolve <id> --reaffirm` records the pair's earlier resolution
     again at the item's current state hashes, quoting the first reason and date rather than asking an
-    adjudicator to retype them: for an item Jev raised again after a claim or scope edit that leaves the two
+    adjudicator to retype them: for an item the decider raised again after a claim or scope edit that leaves the two
     facts distinct. Only a review item on a pair can be reaffirmed (a revision item has one side; a rejected
     item's finding is not installed, so --distinct is the command that puts it through).
 
@@ -596,7 +596,7 @@ def resolve(cfg: Config, item_id: str, reason: str | None = None, *,
             raise ReviewError(f"no item {item_id} in .kblam/{REVIEW_NAME}; kblam validate lists the open ones")
         if item.kind == "unchecked":
             raise ReviewError(f"{item_id} is an unchecked item; it closes when kblam check --pending gets an "
-                              f"answer to every Jev question")
+                              f"answer to every decider question")
         if not item.open:
             raise ReviewError(f"{item_id} is already closed ({item.close_reason})")
         if item.verdict == QUANTITY_CONFLICT:

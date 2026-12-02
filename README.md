@@ -119,7 +119,7 @@ deletes the staged copy. When it refuses, `findings/` is unchanged and the stage
 you to fix. To change an existing finding, `kblam edit F-0001` stages a copy; edit it and `put` it,
 and the finding is replaced in place. SPEC.md §4 and the installed skill describe every field.
 
-A `revision` reject means Jev read the new finding as a correction of an older one: `kblam edit`
+A `revision` reject means the decider read the new finding as a correction of an older one: `kblam edit`
 the original finding so it states the current fact directly, such as "X carries Z" for "X does not
 carry Y". Its message names the usual triggers, a negation opener or "the KB states the opposite:".
 
@@ -129,15 +129,15 @@ carry Y". Its message names the usual triggers, a negation opener or "the KB sta
 |---|---|
 | `kblam new <topic> "<title>"` | Stage a skeleton for a new finding and print its path. |
 | `kblam edit <id>` | Stage a copy of an existing finding for rewriting. |
-| `kblam put <file>` | Validate, run the Jev check, and move a staged finding into `findings/`; for a staged review record, validate it and move it into `research-review/`. A refusal that recorded items adds a sentence pointing to `kblam items`; a `same_fact` or `cannot_both_be_true` reject on a pair that was resolved distinct before installs the finding with an open review item instead. |
+| `kblam put <file>` | Validate, run the decider check, and move a staged finding into `findings/`; for a staged review record, validate it and move it into `research-review/`. A refusal that recorded items adds a sentence pointing to `kblam items`; a `same_fact` or `cannot_both_be_true` reject on a pair that was resolved distinct before installs the finding with an open review item instead. |
 | `kblam validate` | Run every rule and list open review items; exit 1 on any failure. K14 warnings on findings nobody staged, changed or created since the last commit are counted in one line; `--all-warnings` lists them in full. |
 | `kblam validate --record` | Accept a change made outside kblam (a `git pull`, say) once the tree is clean. |
-| `kblam validate --commit` | Also check the commit being made: the rules judge what is staged, not the working tree, so another agent's unstaged changes to findings or review records are named in a note and do not block it. It may not change committed evidence, and may not change `kblam.toml` without approval. One line names any Jev checks since the last commit that ran on the BM25 fallback instead of embeddings; it is informational and refuses nothing. With `--record`, `tree.hash` still comes from the working tree. The pre-commit hook runs this. |
+| `kblam validate --commit` | Also check the commit being made: the rules judge what is staged, not the working tree, so another agent's unstaged changes to findings or review records are named in a note and do not block it. It may not change committed evidence, and may not change `kblam.toml` without approval. One line names any decider checks since the last commit that ran on the BM25 fallback instead of embeddings; it is informational and refuses nothing. With `--record`, `tree.hash` still comes from the working tree. The pre-commit hook runs this. |
 | `kblam approve-config` | Show how `kblam.toml` changed and, at a terminal, approve it for commits on this machine. |
-| `kblam check [<id> ...]` | Jev-check findings already in the tree: those named, or every one not checked since its claim, label, scope, quantities or evidence last changed. |
-| `kblam check --pending` | Retry the findings Jev could not answer for. |
+| `kblam check [<id> ...]` | decider-check findings already in the tree: those named, or every one not checked since its claim, label, scope, quantities or evidence last changed. |
+| `kblam check --pending` | Retry the findings the decider could not answer for. |
 | `kblam audit` | Ask every candidate pair and question that has no cached answer. |
-| `kblam resolve <R-id> --distinct "<reason>"` | Close a review or rejected item that Jev misread, and record why in the committed `kblam.resolutions.jsonl`. |
+| `kblam resolve <R-id> --distinct "<reason>"` | Close a review or rejected item that the decider misread, and record why in the committed `kblam.resolutions.jsonl`. |
 | `kblam resolve <R-id> --reaffirm` | Record a re-raised pair's earlier distinct reason again at the findings' current versions. |
 | `kblam resolve <R-id> --withdrawn "<reason>" [--merged-into <id>]` | Close a rejected item whose finding was never installed and is no longer staged; the reason stays in `.kblam/review.jsonl`, not the committed resolutions file. |
 | `kblam items [--reworded] [--stats]` | List the open items, showing a re-raised pair's earlier distinct reason; `--reworded` lists rejected items whose finding later went in changed, and `--stats` counts how each verdict's items closed. |
@@ -148,47 +148,47 @@ carry Y". Its message names the usual triggers, a negation opener or "the KB sta
 | `kblam challenge new\|edit\|pin\|show\|uses` | Stage a source challenge (on an earlier commit with `--rev`) or a copy of an open one, pin its source's version, print it, or list the finding excerpts a confirmed one affects (see Review records below). |
 | `kblam task new\|edit\|show` | Stage a claim task on a finding or a copy of an open one, or print it. |
 | `kblam use review <challenge> <id> <excerpt-ordinal>` or `kblam use review-all <challenge>` | Stage a checked use of a finding excerpt that a confirmed challenge affects; `review-all` stages one for each affected excerpt that no use covers, names or has staged yet. |
-| `kblam review decide\|rebind\|list\|index` | Record a decision that changes a record's status, bind a task or use again to an edited finding, list the records, or regenerate `research-review/INDEX.md`. `kblam review list` lists review records only; the Jev items are listed by `kblam items`. |
+| `kblam review decide\|rebind\|list\|index` | Record a decision that changes a record's status, bind a task or use again to an edited finding, list the records, or regenerate `research-review/INDEX.md`. `kblam review list` lists review records only; the decider items are listed by `kblam items`. |
 | `kblam recheck [<id> ...]` | Run findings' `check:` commands, each only once it is approved on this machine: the agent running it approves each new or changed command with `kblam recheck <id> --approve <digest>`, unless `recheck_person_approval = true` leaves that to a person at a terminal; `--list` shows which are approved. |
 | `kblam upgrade` | Move a knowledge base and this machine's state from an older kblam to the current formats (see below). |
 | `kblam index` | Regenerate `findings/INDEX.md`. |
-| `kblam cost` | Summarise Jev requests, tokens and spend by day and by kind. |
-| `kblam prompt-id` | Print the ids of this project's Jev question wording, the whole and each question's own. |
-| `kblam jev-smoke` | Ask Jev one synthetic pair and one question, as a live check of the key and endpoint. |
+| `kblam cost` | Summarise decider requests, tokens and spend by day and by kind. |
+| `kblam prompt-id` | Print the ids of this project's decider question wording, the whole and each question's own. |
+| `kblam decider-smoke` | Ask the decider one synthetic pair and one question, as a live check of the key and endpoint. |
 | `kblam --version` | Print the installed version, and the commit it was built from when its metadata records one (`kblam 0.1.0 (abd7a558a8f9)`; an editable or directory install prints just `kblam 0.1.0`, and one without installed metadata prints `kblam (version unknown)`). |
 | `kblam init [--opencode\|--no-opencode] [--update]` | Set up the current git repository; `--opencode` forces the OpenCode files, `--no-opencode` leaves them out, `--update` refreshes the files kblam owns. |
 | `kblam opencode-hook` | The OpenCode plugin's entry point, not meant to be run by hand. |
 
 `kblam hook <event>` is the entry point for the Claude Code hooks and is not meant to be run by
 hand; `kblam opencode-hook` is the same for the OpenCode plugin. The exit status is 0 on success; 1
-when kblam refuses (validation errors, open items, a request it will not carry out, Jev
+when kblam refuses (validation errors, open items, a request it will not carry out, the decider
 unavailable, or `.kblam/` state that git tracks or that `kblam upgrade` has not migrated yet); 2
 when there is no usable `kblam.toml` or the arguments are wrong; 3 when another kblam write held
-the lock for too long, so retry; and 4 when Jev or a quantity conflict rejected a `put`.
+the lock for too long, so retry; and 4 when the decider or a quantity conflict rejected a `put`.
 
-### Review items, and running without Jev
+### Review items, and running without the decider
 
-Jev's verdicts are gated by thresholds that a calibration run measured for one served model,
-`liquid/d1.2-ultra-20261116`, and for the default question wording (SPEC.md §10.8). `kblam.toml`
+The decider's verdicts are gated by thresholds that a calibration run measured for one served model,
+`liquid/d1.3-ultra-20261130`, and for the default question wording (SPEC.md §10.9). `kblam.toml`
 records both. If the model that answers or your wording differs from what the thresholds were
-measured on, no Jev verdict rejects a write: every one that fires becomes a review item, and kblam
+measured on, no decider verdict rejects a write: every one that fires becomes a review item, and kblam
 warns that recalibration is needed. Quantity conflicts still reject, because code decides them.
 
-A put can also succeed with an open review item when the pair was closed distinct before. If Jev
+A put can also succeed with an open review item when the pair was closed distinct before. If the decider
 says a new or edited finding restates or contradicts a finding, and an adjudicator already resolved
 that pair distinct, kblam installs the finding and opens a review item that shows the earlier reason
 and each changed claim then and now. `kblam validate` fails until the coordinator settles it with
 `kblam resolve ... --distinct` when the findings state distinct facts, or `--reaffirm` when the
 earlier reason still holds; the earlier reason helps decide whether it still holds; the skill
 gives both commands. A pair never resolved distinct is still refused. `kblam items` lists the
-review, rejected and unchecked items that Jev's check raises, while `kblam review list` lists only
+review, rejected and unchecked items that the decider's check raises, while `kblam review list` lists only
 the review records under `research-review/`; both `kblam review list`'s empty output and a refused
 put's last line point to `kblam items`. A rejected item whose finding never went in and whose
 staged copy is gone otherwise has no close; `kblam resolve ... --withdrawn` closes it, keeping the
 reason in the local item log, and `--merged-into` names the finding that now states what the
 withdrawn one stated.
 
-An open review item, or an unchecked item left when Jev could not be reached, makes
+An open review item, or an unchecked item left when the decider could not be reached, makes
 `kblam validate` fail until the item is closed, and the pre-commit hook refuses a commit whose
 staged changes touch `findings/`, `research-review/` or `kblam.resolutions.jsonl` meanwhile; other
 commits go through. A `restates_and_extends` item is not raised when either finding lists the other
@@ -196,20 +196,20 @@ in `depends_on`, or when the finding it would restate is `reported` and the new 
 prints a `not raised:` line instead. A review item closes when either of its findings is rewritten
 (the `put` re-checks the pair and raises a new item if a verdict still fires), when a restates
 item's pair gains a `depends_on` link and the next put or a check naming either finding sees the
-rule holds, or when `kblam resolve ... --distinct` records that Jev misread it. An item raised again
+rule holds, or when `kblam resolve ... --distinct` records that the decider misread it. An item raised again
 on a pair resolved distinct before shows the earlier reason and each changed claim then and now;
 when that reason still holds, `kblam resolve ... --reaffirm` records it again at the findings'
 current versions. Resolutions are committed, in `kblam.resolutions.jsonl`, so every clone keeps
 them, and git merges that file line by line. An unchecked item closes when `kblam check --pending`
 gets an answer. This means that without an OpenRouter key every `put` succeeds but leaves an
-unchecked item, and commits to the knowledge base are refused. To run without Jev on purpose, delete
-the `[jev.thresholds]` table from `kblam.toml`. kblam then compares only numeric quantities and says
+unchecked item, and commits to the knowledge base are refused. To run without the decider on purpose, delete
+the `[decider.thresholds]` table from `kblam.toml`. kblam then compares only numeric quantities and says
 so.
 
 Warnings do not fail `kblam validate`, and it keeps their output short: a K14 warning about a
 finding nobody staged, changed or created since the last commit is counted in one line rather than
 printed, and `kblam validate --all-warnings` lists it in full; a current checked use settles its
-warning. A commit's validation also names in one line the findings with a Jev check since the last
+warning. A commit's validation also names in one line the findings with a decider check since the last
 commit that ran on the BM25 fallback instead of embeddings; that line is informational and refuses
 nothing.
 
@@ -218,20 +218,20 @@ nothing.
 kblam records a digest of `findings/` and `research-review/` in `.kblam/tree.hash` after each of its
 own writes. A change that arrives any other way, such as a `git pull` or a branch checkout, leaves
 the digest stale, and the Stop hook then validates the tree every time an agent stops (in OpenCode,
-every time a session goes idle). Run `kblam validate --record` to accept the change: it Jev-checks
+every time a session goes idle). Run `kblam validate --record` to accept the change: it decider-checks
 the findings that changed, validates, and records the new digest if everything is clean. On a new
-clone, where there is no digest yet, it asks Jev nothing: the findings are accepted as committed,
+clone, where there is no digest yet, it asks the decider nothing: the findings are accepted as committed,
 and kblam starts its list of review record IDs from the records present, so that it can report one
 that later goes missing.
 
 ### Upgrading from an older kblam
 
 Earlier versions of kblam recorded fingerprints in an older, 8-digit format, kept resolutions
-only on the machine that made them, and cached Jev's answers under other keys. The current kblam
+only on the machine that made them, and cached the decider's answers under other keys. The current kblam
 says so where it meets them: `kblam validate` names each old stamp, and the commands that would
 misread old state refuse. After installing it, run `kblam upgrade` once in the repository. It re-stamps each
 `depends_on` value whose target is unchanged, moves this machine's open items, checked marks,
-resolutions and cached answers to the new formats, asks Jev nothing, and prints what it did.
+resolutions and cached answers to the new formats, asks the decider nothing, and prints what it did.
 Commit the re-stamped findings and `kblam.resolutions.jsonl`; every other machine then runs
 `kblam upgrade` once for its own `.kblam/`. Until a machine has, `validate`, `put`, `check`,
 `audit`, `resolve`, `items` and `rm` refuse there, since they would read its old state as changes.
@@ -249,7 +249,7 @@ to resolve items and remove findings (`adjudicators`), the lock and recheck time
 the `check:` commands that `kblam recheck` runs (`recheck_person_approval`: false by default, so the
 agent running `recheck` approves each one itself, and true to leave that to a person at a terminal),
 the review records' folder and provenance vocabulary (`[review]`), the decision model and
-thresholds, the embedding settings, and the wording of the Jev questions. SPEC.md §9 documents
+thresholds, the embedding settings, and the wording of the decider questions. SPEC.md §9 documents
 every key. The file
 is committed, so it holds nothing machine-specific, and the API key never goes in it; where the key
 is read from, and where requests go beyond OpenRouter and a local ollama, are set per machine as
@@ -290,13 +290,13 @@ commands, and an idle check that blocks a session when the knowledge base was ch
 kblam and fails `kblam validate`; a reading block goes into `AGENTS.md` (or `CLAUDE.md`), and the
 skill is copied under `.opencode/skills/`. With any other agent, `kblam put` still refuses a bad
 write and the git pre-commit hook still refuses a commit whose knowledge base fails the rules, but
-nothing stops a direct write under `findings/` or `research-review/`, and Jev does not compare a
+nothing stops a direct write under `findings/` or `research-review/`, and the decider does not compare a
 finding written that way with the others unless someone runs `kblam check`. Such an agent also has
 to be pointed at the rule and the skill that `kblam init` installs, since nothing loads them by
 itself.
 
 By default, each `kblam put` sends the claim paragraph and scope of the new finding, and of up to
-30 similar existing findings, to the model `kblam.toml` names (Liquid d1.2-ultra, from Liquid AI,
+30 similar existing findings, to the model `kblam.toml` names (Liquid d1.3-ultra, from Liquid AI,
 for a new KB), through OpenRouter. The rest of each finding is not sent, and the similarity search
 that chooses them runs locally, with ollama or BM25. The check needs an OpenRouter API key with credit, and the section "requirements" above gives
 its cost. Whether to send claim text to that service and pay for it is your user's decision;
@@ -305,9 +305,9 @@ OpenRouter describes what it keeps on its
 describes how it uses and retains request content on its
 [Your data page](https://docs.liquid.ai/api/guides/your-data). With the check switched off, kblam
 still applies its deterministic rules and compares numeric quantities. The configuration table and
-commands still call this check `jev`.
+commands call this check the decider.
 
-kblam also assumes that someone other than a finding's author settles the review items the Jev
+kblam also assumes that someone other than a finding's author settles the review items the decider
 check raises, and decides the review records an author files: a librarian agent if one is deployed,
 else a coordinating agent. While an item is open, `kblam validate` fails, and the pre-commit hook
 refuses any commit that changes the knowledge base. Another agent's unstaged changes to findings or
@@ -356,9 +356,9 @@ findings apply to. Once the hooks are active they deny agents any edit to `kblam
 also decides where the API key goes, so propose the scopes and let your user write them. Your
 user then approves the edited file with `kblam approve-config` at a terminal, because the
 pre-commit hook refuses a commit of a `kblam.toml` that no person has approved; the unedited file
-`init` wrote needs no approval. Jev is never asked about two findings whose scopes do not overlap, and the
+`init` wrote needs no approval. The decider is never asked about two findings whose scopes do not overlap, and the
 default scope, `any`, overlaps every other. `kblam validate` should now report OK, and
-`kblam jev-smoke` tests the key and the endpoint for a fraction of a cent. Commit the files `init`
+`kblam decider-smoke` tests the key and the endpoint for a fraction of a cent. Commit the files `init`
 created or changed. Each further clone of the repository then needs `kblam init` and
 `kblam validate --record`, as the section "setting up a knowledge base" explains.
 
@@ -397,7 +397,7 @@ base is clean, including after your own work.
 
 Under Claude Code and OpenCode the hooks above run; under any other harness they do not, so
 nothing stops a direct write under `findings/` or `research-review/` until the pre-commit hook runs
-`kblam validate`, and that does not ask Jev. Write through `kblam put` all the same. If `kblam` is
+`kblam validate`, and that does not ask the decider. Write through `kblam put` all the same. If `kblam` is
 not on your PATH, it has to be installed as described under installation before you write a
 finding.
 

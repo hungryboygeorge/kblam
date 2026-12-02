@@ -15,7 +15,7 @@ import pytest
 from kblam import cli, init
 from kblam.check import parse_policy
 from kblam.config import ConfigError, load_config
-from kblam.jev import DEFAULT_JEV, jev_settings
+from kblam.decider import DEFAULT_DECIDER, decider_settings
 
 from conftest import DEFAULT_PROMPT_ID
 
@@ -350,6 +350,13 @@ def test_invalid_kblam_toml_stops_init_before_writing(repo, capsys, no_hook_chec
     assert snapshot(repo) == before
 
 
+def test_an_old_jev_table_is_refused_by_its_new_name(tmp_path):
+    """A config from before the rename would otherwise be read as empty, silently using the defaults."""
+    (tmp_path / "kblam.toml").write_text("[jev]\nmodel = 'liquid/d1.3-ultra'\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="renamed to .decider."):
+        load_config(root=tmp_path)
+
+
 def test_an_unreadable_registry_is_refused_without_a_traceback(repo, capsys, no_hook_check):
     """The findings index step's writes.locked (mutating) runs inside init's try, so store's refusal (SPEC
     §5.2.6) is reported, not raised, and it comes before that step writes the index."""
@@ -550,14 +557,14 @@ def test_template_is_a_valid_config_with_the_spec_values(tmp_path):
     cfg = load_config(root=tmp_path)
     assert cfg.findings_dir == "findings" and cfg.evidence_roots == ("evidence",) and cfg.scopes == ("any",)
     assert (cfg.max_claim_words, cfg.max_lines) == (250, 300)
-    settings = jev_settings(cfg)
-    assert settings.topic_bonus == DEFAULT_JEV["topic_bonus"] == 0.2
-    assert settings.key_file == DEFAULT_JEV["key_file"] == "~/kblam/jev!.txt"
+    settings = decider_settings(cfg)
+    assert settings.topic_bonus == DEFAULT_DECIDER["topic_bonus"] == 0.2
+    assert settings.key_file == DEFAULT_DECIDER["key_file"] == "~/kblam/jev!.txt"
     assert settings.key_env == "OPENROUTER_API_KEY"
-    assert settings.model == DEFAULT_JEV["model"] == "liquid/d1.3-ultra"
+    assert settings.model == DEFAULT_DECIDER["model"] == "liquid/d1.3-ultra"
     assert settings.expected_served_model == "liquid/d1.3-ultra-20261130"
-    assert settings.embedding_model == DEFAULT_JEV["embedding_model"] == "embeddinggemma:300m"
-    assert settings.ollama_url == DEFAULT_JEV["ollama_url"] == "http://127.0.0.1:11434"
+    assert settings.embedding_model == DEFAULT_DECIDER["embedding_model"] == "embeddinggemma:300m"
+    assert settings.ollama_url == DEFAULT_DECIDER["ollama_url"] == "http://127.0.0.1:11434"
     assert settings.embedding_query_prefix == "task: search result | query: {text}"
     assert settings.embedding_document_prefix == "title: none | text: {text}"
     policy = parse_policy(settings.thresholds)
@@ -578,22 +585,22 @@ def test_template_is_a_valid_config_with_the_spec_values(tmp_path):
 
 
 def test_init_reports_a_project_prompt_that_differs_and_keeps_it(repo, capsys, no_hook_check):
-    """A project may edit [jev.prompt]; init says its wording is not the installed one and leaves it
+    """A project may edit [decider.prompt]; init says its wording is not the installed one and leaves it
     alone (SPEC §6.2, §9). Nothing else about kblam.toml is reported twice."""
     template = (init.ASSETS / "kblam.toml").read_text(encoding="utf-8")
     own = template.replace("The claims are about different subjects.", "The claims are about other subjects.")
     assert own != template
     (repo / "kblam.toml").write_text(own, encoding="utf-8")
     code, out, _ = kblam_init(capsys)
-    assert code == 0 and actions(out)["[jev.prompt]"] == "kept"
+    assert code == 0 and actions(out)["[decider.prompt]"] == "kept"
     assert "differs from the installed default wording" in out
     assert (repo / "kblam.toml").read_text(encoding="utf-8") == own  # never rewritten, --update included
     code, out, _ = kblam_init(capsys, "--update")
-    assert code == 0 and actions(out)["[jev.prompt]"] == "kept"
+    assert code == 0 and actions(out)["[decider.prompt]"] == "kept"
     assert (repo / "kblam.toml").read_text(encoding="utf-8") == own
 
 
 def test_init_reports_no_prompt_line_when_the_wording_is_the_installed_one(repo, capsys):
     code, out, _ = kblam_init(capsys)
-    assert code == 0 and "[jev.prompt]" not in out
+    assert code == 0 and "[decider.prompt]" not in out
     assert actions(out)["kblam.toml"] == "created"

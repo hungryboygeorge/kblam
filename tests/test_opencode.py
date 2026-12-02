@@ -1,6 +1,6 @@
 """M6.12 lane C: `kblam opencode-hook`, the OpenCode plugin's adapter. It maps OpenCode's permission,
 tool and idle events onto the same decisions as `kblam hook`, and it always exits 0. The edit, shell
-and idle fixtures reuse test_hook's KB and fake Jev, so nothing here touches the network."""
+and idle fixtures reuse test_hook's KB and fake decider, so nothing here touches the network."""
 
 from __future__ import annotations
 
@@ -18,8 +18,8 @@ from kblam import opencode
 from kblam.hook import Decision, SKILL_POINTER
 
 from conftest import KBLAM_TOML, NO_EMBEDDINGS, PROMPT_TOML
-from test_check import E1, jkb  # noqa: F401 (the fake Jev; jkb is a fixture)
-from test_hook import hkb  # noqa: F401 (the fake Jev behind the Stop check)
+from test_check import E1, jkb  # noqa: F401 (the fake decider; jkb is a fixture)
+from test_hook import hkb  # noqa: F401 (the fake decider behind the Stop check)
 
 
 @pytest.fixture(autouse=True)
@@ -351,9 +351,9 @@ def test_root_option_is_honoured(tmp_path, monkeypatch, capsys):
 
 
 def test_opencode_hook_is_dispatched_without_the_cli(kb):
-    """The fast path: `kblam opencode-hook` does not import the CLI or the Jev client."""
+    """The fast path: `kblam opencode-hook` does not import the CLI or the decider client."""
     probe = ("import json, sys; from kblam.entry import main; code = main(['opencode-hook']); "
-             "print(json.dumps([code, 'kblam.cli' in sys.modules, 'kblam.jev' in sys.modules]))")
+             "print(json.dumps([code, 'kblam.cli' in sys.modules, 'kblam.decider' in sys.modules]))")
     payload = json.dumps({"event": "permission", "action": "edit",
                           "resources": [str(kb.root / "src" / "a.py")], "sessionID": "ses_1",
                           "agent": "build", "parentID": None, "cwd": str(kb.root), "agent_type": ""})

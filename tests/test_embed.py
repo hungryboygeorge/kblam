@@ -1,7 +1,7 @@
 """M6.7: the embedding similarity mechanism (SPEC §6.1) — cosine ranking, the BM25 fallback, the
 `.kblam/embeddings.sqlite` cache and the 64-input chunking.
 
-ollama is a local fake server and Jev the fake transport from test_check: nothing here touches a
+ollama is a local fake server and the decider the fake transport from test_check: nothing here touches a
 real server. The machine this runs on has a real ollama listening on 11434, which is why the other
 fixtures set `embedding_model = ""`.
 """
@@ -24,13 +24,13 @@ from kblam import cli, writes
 from kblam.check import Checker, select_candidates
 from kblam.config import ConfigError
 from kblam.embed import EmbedUnavailable, cosine
-from kblam.jev import JevClient, jev_settings
+from kblam.decider import DeciderClient, decider_settings
 from kblam.store import put
 from kblam.view import load_view
 
 from conftest import KBLAM_TOML, PROMPT_TOML, finding_text
-from test_check import E1, E2, N, NEW_EVIDENCE, ScriptedJev, THRESHOLDS, ids, kinds, stage
-from test_jev import JEV_TOML, KEY
+from test_check import E1, E2, N, NEW_EVIDENCE, ScriptedDecider, THRESHOLDS, ids, kinds, stage
+from test_decider import DECIDER_TOML, KEY
 
 MODEL = "fake-embed"
 DIGEST = "a" * 64
@@ -154,7 +154,7 @@ def ollama():
         fake.stop()
 
 
-# --- the fixture KB; a check without Jev -------------------------------------------------------
+# --- the fixture KB; a check without the decider -----------------------------------------------
 
 
 def embed_config(kb, url: str, model: str = MODEL, **keys) -> None:
@@ -163,7 +163,7 @@ def embed_config(kb, url: str, model: str = MODEL, **keys) -> None:
     settings = {"embedding_model": model, "ollama_url": url, **keys}
     lines = "".join(f"{key} = {json.dumps(value) if isinstance(value, str) else value}\n"
                     for key, value in settings.items())
-    kb.write("kblam.toml", KBLAM_TOML + "\n[jev]\n" + JEV_TOML + lines + THRESHOLDS + PROMPT_TOML)
+    kb.write("kblam.toml", KBLAM_TOML + "\n[decider]\n" + DECIDER_TOML + lines + THRESHOLDS + PROMPT_TOML)
 
 
 def add_many(kb, count: int, topic: str = "bulk") -> None:
@@ -176,7 +176,7 @@ def add_many(kb, count: int, topic: str = "bulk") -> None:
 
 
 def select_with(kb, finding_id: str):
-    """(selection, similarity label) exactly as a check computes them, without asking Jev."""
+    """(selection, similarity label) exactly as a check computes them, without asking the decider."""
     cfg = kb.cfg
     view = load_view(cfg)
     finding = next(f for f in view.findings if f.file_id == finding_id)
@@ -196,12 +196,12 @@ def run(kb, *args) -> int:
 
 @pytest.fixture
 def ekb(kb, monkeypatch, ollama):
-    """A fixture KB whose checks use the fake ollama and the fake Jev transport."""
+    """A fixture KB whose checks use the fake ollama and the fake decider transport."""
     embed_config(kb, ollama.url)
     monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
-    kb.fake = ScriptedJev()
-    kb.factory = lambda cfg: JevClient(cfg, transport=httpx2.MockTransport(kb.fake), sleep=lambda s: None)
-    monkeypatch.setattr(cli, "JevClient", kb.factory)
+    kb.fake = ScriptedDecider()
+    kb.factory = lambda cfg: DeciderClient(cfg, transport=httpx2.MockTransport(kb.fake), sleep=lambda s: None)
+    monkeypatch.setattr(cli, "DeciderClient", kb.factory)
     return kb
 
 
@@ -253,7 +253,7 @@ def test_embedding_mode_keeps_the_scope_gate(ekb, ollama):
     ekb.add("F-0003", "self", "The motor is warm.", title="Motor", evidence=NEW_EVIDENCE)
     selection, _label = select_with(ekb, "F-0003")
 
-    assert ids(selection.different_scope) == ["F-0001"]  # Jev is not asked about a disjoint scope
+    assert ids(selection.different_scope) == ["F-0001"]  # the decider is not asked about a disjoint scope
     assert ids(selection.candidates) == ["F-0002"]
 
 
@@ -496,17 +496,17 @@ def test_a_failed_under_lock_embed_makes_the_whole_check_bm25(ekb, ollama, monke
 
 
 @pytest.mark.parametrize("line, message", [
-    ('embedding_model = 7', "[jev] embedding_model must be str"),
-    ('ollama_url = "127.0.0.1:11434"', "[jev] ollama_url must be an http:// or https:// URL"),
+    ('embedding_model = 7', "[decider] embedding_model must be str"),
+    ('ollama_url = "127.0.0.1:11434"', "[decider] ollama_url must be an http:// or https:// URL"),
     ('embedding_query_prefix = "query: "',
-     "[jev] embedding_query_prefix must contain the placeholder {text}"),
+     "[decider] embedding_query_prefix must contain the placeholder {text}"),
     ('embedding_document_prefix = "title: none"',
-     "[jev] embedding_document_prefix must contain the placeholder {text}"),
+     "[decider] embedding_document_prefix must contain the placeholder {text}"),
 ])
 def test_the_embedding_config_values_are_validated(kb, line, message):
-    kb.write("kblam.toml", KBLAM_TOML + "\n[jev]\n" + JEV_TOML + line + "\n" + PROMPT_TOML)
+    kb.write("kblam.toml", KBLAM_TOML + "\n[decider]\n" + DECIDER_TOML + line + "\n" + PROMPT_TOML)
     with pytest.raises(ConfigError, match=re.escape(message)):
-        jev_settings(kb.cfg)
+        decider_settings(kb.cfg)
 
 
 def test_scores_are_cosines_when_ollama_returns_unnormalised_vectors(kb, ollama):

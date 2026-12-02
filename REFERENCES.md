@@ -2,9 +2,10 @@
 
 External documentation kblam was built against. Decision models are reached through OpenRouter's
 System One/Decisions endpoint; TypeSafe publishes the Jev model and the SDK kblam uses. The default
-model is Liquid d1.2-ultra since 2026-11-24, and the shipped thresholds were re-calibrated on it the
+model is Liquid d1.3-ultra since 2026-12-02, and the shipped thresholds were re-calibrated on it the
 same day. Earlier notes cite these pages by the names in the last column (the file names of a local
-mirror, retrieved 2026-09-23).
+mirror, retrieved 2026-09-23). "Jev" is the earlier name for the decision model; the code now calls
+it the decider.
 
 ## TypeSafe (Jev) documentation
 
@@ -72,21 +73,22 @@ Index for agents: <https://docs.typesafe.ai/llms.txt>
 | [Changelog](https://docs.typesafe.ai/sdk/python/changelog.md) | `typesafe/sdk_python_changelog.md` |
 | [Usage](https://docs.typesafe.ai/sdk/python/usage.md) | `typesafe/sdk_python_usage.md` |
 
-## Liquid (d1.2-ultra) documentation
+## Liquid (d1.3-ultra) documentation
 
-The default model since 2026-11-24. It speaks the same System One/Decisions API as Jev. Liquid
-pages are cited by URL; there is no local mirror.
+The default model since 2026-12-02; d1.2-ultra was the default from 2026-11-24 until then. It speaks
+the same System One/Decisions API as Jev. Liquid pages are cited by URL; there is no local mirror.
 
-- [d1.2-ultra on OpenRouter](https://openrouter.ai/liquid/d1.2-ultra): model page, pricing, 65,536 input tokens per question
+- [d1.3-ultra on OpenRouter](https://openrouter.ai/liquid/d1.3-ultra): model page, pricing, 65,536 input tokens per question
+- [d1.3-ultra served snapshot](https://openrouter.ai/liquid/d1.3-ultra-20261130): the dated snapshot the shipped thresholds were measured on
 - [OpenRouter Decisions API guide](https://openrouter.ai/docs/guides/features/decisions): request and answer shapes
 - [Liquid Decisions guide](https://docs.liquid.ai/api/guides/decisions): the same API served directly by Liquid
-- [Liquid d1.2 model page](https://docs.liquid.ai/lfm/models/d1): limits, pricing and typed answers
+- [Liquid d1 model page](https://docs.liquid.ai/lfm/models/d1): limits, pricing and typed answers
 - [Your data](https://docs.liquid.ai/api/guides/your-data): how Liquid uses and retains request content
 
-A machine that points `[jev] endpoint` at `https://api.liquid.ai/decisions` must also change the
-project's `[jev] model` to `d1.2-ultra`, and `[jev] expected_served_model` and
-`[jev.thresholds] served_model` to the snapshot that endpoint serves; the thresholds apply only if
-that snapshot is the one they were measured on. The machine-config layer does not override the
+A machine that points `[decider] endpoint` at `https://api.liquid.ai/decisions` must also change the
+project's `[decider] model` to `d1.3-ultra`, and `[decider] expected_served_model` and
+`[decider.thresholds] served_model` to the snapshot that endpoint serves; the thresholds apply only
+if that snapshot is the one they were measured on. The machine-config layer does not override the
 model.
 
 ## OpenRouter documentation

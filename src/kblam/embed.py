@@ -7,7 +7,7 @@ unit vectors, so a dot product is the cosine, and one request carrying more than
 fails inside ollama's own tokenize helper, so a request carries at most 64 of them.
 
 A failure anywhere raises EmbedUnavailable with a reason; the caller falls back to BM25 for the whole
-check (SPEC §6.1 Choosing). `OLLAMA_HOST` is never read: the URL comes from `[jev] ollama_url`.
+check (SPEC §6.1 Choosing). `OLLAMA_HOST` is never read: the URL comes from `[decider] ollama_url`.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from pathlib import Path
 
 from kblam.config import Config
 from kblam.finding import Finding
-from kblam.jev import JevSettings
+from kblam.decider import DeciderSettings
 from kblam.view import KBView
 
 EMBEDDINGS_NAME = "embeddings.sqlite"
@@ -196,7 +196,7 @@ class Embedder:
     finding being checked; the first call embeds what the cache lacks, later ones hit this process's
     memory."""
 
-    def __init__(self, cfg: Config, settings: JevSettings, model: Model):
+    def __init__(self, cfg: Config, settings: DeciderSettings, model: Model):
         self.cfg = cfg
         self.settings = settings
         self.model = model

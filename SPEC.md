@@ -2,7 +2,7 @@
 
 kblam is a small knowledge-base system for research findings maintained by several LLM agents. It
 keeps the knowledge base (KB) limited to **current facts**. It enforces that mechanically, and uses a
-decision model (by default Liquid d1.2-ultra, from Liquid AI, called through OpenRouter; earlier
+decision model (by default Liquid d1.3-ultra, from Liquid AI, called through OpenRouter; earlier
 releases used TypeSafe's Jev 1.13) to detect a new or edited finding that contradicts or duplicates
 an existing one.
 
@@ -61,12 +61,12 @@ and §13 lists the figures that still need a published source.
 | Term | Meaning |
 |---|---|
 | finding | One claim in one file under the KB root (§4). |
-| claim paragraph | The first paragraph of a finding's body; what Jev compares (§4). |
+| claim paragraph | The first paragraph of a finding's body; what the decider compares (§4). |
 | fingerprint | A hash of what a finding asserts; `depends_on` records it (§5.1). |
-| state hash | A hash of a finding exactly as Jev sees it; keys cached answers and resolutions (§6.5). |
+| state hash | A hash of a finding exactly as the decider sees it; keys cached answers and resolutions (§6.5). |
 | staged file | A finding being written or rewritten under `.kblam/staging/`, waiting for `kblam put` (§7). |
-| item | An entry in `.kblam/review.jsonl`: a *review* item (a verdict someone must decide), a *rejected* item (a Jev verdict that refused a `put`) or an *unchecked* item (a finding Jev could not fully check) (§6.4). |
-| resolution | What `kblam resolve` records when it closes an item as Jev's misreading (§6.4). |
+| item | An entry in `.kblam/review.jsonl`: a *review* item (a verdict someone must decide), a *rejected* item (a decider verdict that refused a `put`) or an *unchecked* item (a finding the decider could not fully check) (§6.4). |
+| resolution | What `kblam resolve` records when it closes an item as the decider's misreading (§6.4). |
 | author | The agent whose write raised an item or made a dependency suspect. |
 | adjudicator | Whoever decides items and suspect dependencies: the librarian when one is deployed, otherwise the coordinator; never the author (§8.1). |
 | coordinator | The agent that assigns the other agents' work and addresses them as teammates (in the pilot, the lead agent of an agent team). |
@@ -178,9 +178,9 @@ Research behind this design (the sources are listed under "About this document")
 ├── AGENTS.md                  # if present: the OpenCode reading block (§8.2, kblam init)
 ├── CLAUDE.md                  # the §8.2 pointer line; the OpenCode block if no AGENTS.md
 └── .kblam/                    # gitignored machine state, never committed (§8)
-    ├── pairs.sqlite           # Jev answers and "checked" marks (§6.5)
+    ├── pairs.sqlite           # decider answers and "checked" marks (§6.5)
     ├── embeddings.sqlite      # embedding vector cache (§6.1)
-    ├── calls.jsonl            # one line per Jev request: model id, tokens, cost, latency
+    ├── calls.jsonl            # one line per decider request: model id, tokens, cost, latency
     ├── checks.jsonl           # one line per check: candidates with reasons, verdicts (IDs and fingerprints, no finding text), not-raised verdicts
     ├── recheck.jsonl          # one line per check: command a recheck considered: IDs, digests, approver, outcome (no command text, §7)
     ├── recheck/               # F-NNNN.log: the output of that finding's last recheck (§7)
@@ -197,7 +197,7 @@ Research behind this design (the sources are listed under "About this document")
 ```
 
 `kblam init` also adds lines to `.gitattributes` and `.gitignore` (§7.1), and §11 adds history
-folders to `.ignore`. Each machine keeps the Jev API key, by default in `~/kblam/jev!.txt`, and may
+folders to `.ignore`. Each machine keeps the decider API key, by default in `~/kblam/jev!.txt`, and may
 keep a per-machine `~/kblam/config.toml` (§9); neither is in the repository. Each clone keeps the
 `check:` commands approved on that machine in its git directory, `.git/kblam/recheck-approved.jsonl`
 (shared by its linked work trees), where no commit can write (§7, `kblam recheck`).
@@ -221,14 +221,14 @@ id: F-0137
 title: The two pressure-sensor curve types are not two analog gains
 topic: calibration
 label: observed            # observed | decoded | inferred | unknown | reported
-scope: [MX-100]            # project-defined vocabulary (kblam.toml); code-owned, never judged by Jev
+scope: [MX-100]            # project-defined vocabulary (kblam.toml); code-owned, never judged by the decider
 evidence:
   - evidence/2026-09-22-pressure-curve-ratio/      # must exist
   - bench-runs/run-20260922-01/pressure-trace.csv
 depends_on:
   F-0102: 3fa9c1d2e4b7     # fingerprint of F-0102 when this finding was last checked against it
 anchors: ["0x1A2B3C", "REG 0x2F"]   # optional, quoted strings; links findings that name the same thing (§6.1)
-quantities:                # optional; values that code compares, not Jev (§6.3)
+quantities:                # optional; values that code compares, not the decider (§6.3)
   - {name: type1/type0 curve ratio, value: 1.0017, unit: ratio}
 check: "uv run python evidence/2026-09-22-pressure-curve-ratio/derived/ratio.py"  # optional, re-runnable
 verified: 2026-09-22       # when the author last checked the claim against its evidence
@@ -248,8 +248,8 @@ Rules:
 - **The claim.** The first paragraph is the claim: the first run of non-blank lines after the
   frontmatter, joined with single spaces. A leading `**Claim.**` (or `**Claim:**`) marker is
   conventional and is not part of the claim. It must be prose, not a heading, blockquote, table,
-  comment or code block, and its length is bounded (K6). Jev comparisons use the claim paragraph
-  plus the scope, not the whole body.
+  comment or code block, and its length is bounded (K6). The decider's comparisons use the claim
+  paragraph plus the scope, not the whole body.
 - **`verified`** is a date (YYYY-MM-DD): when the author last checked the claim against its
   evidence. `kblam new` sets it to the day it writes the skeleton, `kblam edit` copies it
   unchanged, and the author updates it after re-checking. It is the author's record; kblam checks
@@ -305,12 +305,12 @@ codes:
 | K1 | Frontmatter parses and matches the schema (§4); `id` is unique and matches the filename; `topic` is a folder name (lowercase letters, digits, `-`, `_`) that matches the folder and, when `[kb] topics` is non-empty, is in it; `label` and `scope` are in the configured vocabularies; `verified` is a date; `depends_on` maps finding IDs to string fingerprints or null, and a value of 8 hex digits is an old-format stamp, from before fingerprint v2, reported with a pointer to `kblam upgrade`, which re-stamps it while its target is unchanged, and to the re-reading and `ack` it needs otherwise (§5.1); `anchors` are strings; each quantity is well formed (§4); `check` is a non-empty string. |
 | K2 | `evidence` has at least one entry, and every path is relative, resolves inside the repository root and exists. Every path also lies under an `[kb] evidence_roots` folder, or, for a reported finding, under a `history_dirs` folder. Every `depends_on` ID exists, and a finding does not depend on itself. |
 | K3 | **Suspect dependency:** a `depends_on` fingerprint differs from the target's current fingerprint (§5.1), because the target was rewritten, or is null (an old-format stamp is K1's, not K3's). Resolved only by re-reading the target and running `kblam ack F-x F-y` (which records the new fingerprint, §7), or by editing the dependent. A null in a staged file is stamped by `put`; a null in the KB root is an error (unstamped). A cycle between two or more findings is allowed: `depends_on` is outside the fingerprint, so an `ack` on one edge never makes another edge suspect. |
-| K4 | **Revision-history language** in a finding's title or body (`history_terms`, §9: phrases that an evaluation on the pilot corpus found used only in unwanted senses, e.g. `was wrong`, `supersed`, `withdrawn`, `refuted`, `is falsified`, `previously believed`, `no longer true`). Matching is case-insensitive and anchored at a word start, so the stems `supersed` and `retract` match their inflections. Verbatim excerpts that pass K10 are exempt, because they quote sources (a quoted datasheet line such as "this document supersedes revision C" must not trip it); an excerpt of a binary source is not checked by K10 and so not exempt. One issue per term per line. Heuristic; Jev's revision question (§6.2) catches paraphrases. |
+| K4 | **Revision-history language** in a finding's title or body (`history_terms`, §9: phrases that an evaluation on the pilot corpus found used only in unwanted senses, e.g. `was wrong`, `supersed`, `withdrawn`, `refuted`, `is falsified`, `previously believed`, `no longer true`). Matching is case-insensitive and anchored at a word start, so the stems `supersed` and `retract` match their inflections. Verbatim excerpts that pass K10 are exempt, because they quote sources (a quoted datasheet line such as "this document supersedes revision C" must not trip it); an excerpt of a binary source is not checked by K10 and so not exempt. One issue per term per line. Heuristic; the decider's revision question (§6.2) catches paraphrases. |
 | K5 | A finding names another finding's ID within `history_id_window` words (default 10) of a term from `history_id_terms` (§9): words that are ordinary on their own but, next to another finding's ID, describe that finding as wrong or replaced (catches "F-0102 is wrong", "replaces F-0102"). Same K10 excerpt exemption as K4. One issue per (ID, term). While `history_id_terms` is absent, as in a KB set up before M6.10, K5 uses the K4 terms, so it fires only where K4 does and adds only a message naming the other finding; `kblam init` writes the key for a new project. |
 | K6 | File length ≤ `max_lines` (default 300); the claim paragraph exists, is prose (§4), and has ≤ `max_claim_words` words (default 250; §13 notes that calibration used claims of at most 80). |
 | K7 | `INDEX.md` is byte-identical to what `kblam index` would generate. |
 | K8 | No file of any kind under `findings/` other than `INDEX.md` and findings directly inside a topic folder, one level below the KB root (stops "summary", "handoff" and notes files from appearing in the KB). A finding file anywhere else under the KB root is reported with a pointer to `put`, which files it under its topic. |
-| K9 | Near-duplicate claim paragraphs: token-set Jaccard similarity ≥ `duplicate_similarity` (default 0.9). Tokens are taken from the claim lowercased, with `*`, `_` and backticks removed, as runs of letters and digits joined by `.`, `-`, `/` or `:`. K9 ignores scope: two near-identical claims about different products state one fact that holds for both, which belongs in one finding with both scopes (P6). The issue is reported on the finding being written, else on the newer one. A cheap first pass before Jev. |
+| K9 | Near-duplicate claim paragraphs: token-set Jaccard similarity ≥ `duplicate_similarity` (default 0.9). Tokens are taken from the claim lowercased, with `*`, `_` and backticks removed, as runs of letters and digits joined by `.`, `-`, `/` or `:`. K9 ignores scope: two near-identical claims about different products state one fact that holds for both, which belongs in one finding with both scopes (P6). The issue is reported on the finding being written, else on the newer one. A cheap first pass before the decider. |
 | K10 | Every excerpt marked as verbatim occurs exactly in its cited source. Syntax: a fenced block or blockquote on the line directly after `<!-- verbatim: <repo-relative path>:<line>[-<line>] -->` or `<!-- verbatim: <path>:@0x<offset> -->`. With lines, the excerpt, with blockquote `> ` markers stripped and line endings normalised, must occur within the cited lines; with an offset, its bytes (with LF or CRLF line endings) must start at that byte offset. A binary source (one containing a NUL byte or not valid UTF-8) is not checked; its excerpts are checked by `check:` commands, or quoted as hex. Catches paraphrased "quotes". A tag ending in ` hex` (`<!-- verbatim: path:@0x1F0 hex -->`) quotes bytes instead, as a fenced block of hex byte pairs (whitespace ignored) that must equal the source's bytes at that offset, so an excerpt of a binary source is checked too. |
 | K11 | **Reported claims** (§4). A finding labelled `reported_label` has at least one verbatim tag whose source is under a `history_dirs` folder (K10 checks the excerpt itself). A finding with any other label lists no path under a `history_dirs` folder in `evidence` (prose and verbatim excerpts may still cite one), and has no `depends_on` entry naming a reported finding. A history path matches by whole leading path segments, with or without a leading `./`. When `reported_label` is `""` or not in `labels`, only the evidence check applies. |
 | K12 | With `[kb] verbatim_blockquotes = true`, every blockquote in a finding's body is a verbatim excerpt: it carries a K10 tag. A quotation that cannot be tagged is paraphrase, and belongs in prose. Off while the key is absent, so a KB set up earlier keeps validating; `kblam init` writes it on for a new project. |
@@ -391,13 +391,13 @@ Boundaries:
   supported narrower claim or to `unknown`, through `kblam edit`/`put`. No record status suppresses
   any of K1–K12 or K14, and no task makes `put` accept an unsupported claim or reject a supported
   one.
-- Jev's `R-` and `U-` items (§6.4) are unrelated to these records and are untouched by them.
+- The decider's `R-` and `U-` items (§6.4) are unrelated to these records and are untouched by them.
 - Every feature command writes only under the review root and `.kblam/`. It never writes, checks
   out or stages a source, a nested repository, a snapshot or `evidence/`. Sources are read from the
   working tree or, for a pinned blob, with read-only `git -C <repo> cat-file blob <id>`.
 - No challenged prose is copied into `findings/INDEX.md` or the review index. Records are data
   about evidence and work, not findings: K4–K9 do not apply to them, and `kblam check` never sends
-  them to Jev.
+  them to the decider.
 - **Trust boundary.** The independence checks compare declared names; they authenticate no one
   (§5.2.2). The hooks are best effort (§8), and validation checks the tree as it stands (under
   `validate --commit`, the commit's index: §8 item 4): history that arrives by clone or `git pull`
@@ -1037,7 +1037,7 @@ copy time. `.kblam/review-receipts/` is kblam's state and is guarded like the re
 | `kblam review decide <ID> --status S --by NAME --reason TEXT --expect D [--evidence PROVENANCE:PATH:LOCATOR]…` | append a decision (§5.2.2) after checking the transition, independence and the kind's closing requirements |
 | `kblam review rebind <ID> --by NAME --reason TEXT --expect D [--evidence PROVENANCE:PATH:LOCATOR]… [--reopen]` | for a claim task or checked use whose status is not `stale`: recompute its bindings from the installed finding (and, for a checked use, from the challenge's current subject digest), then append a decision. With `--reopen` the decision sets `open`. Without it the decision keeps the status, and a closed record passes that status's closing checks again: independence, and for a task its primary evidence, cited again with `--evidence`. A checked use is refused unless its challenge is confirmed with an available source. It keeps its excerpt: the one at `ordinal` if that still has `tag_sha256`, else the only excerpt that has it; if none or several have it, rebind refuses and says to stage a new use. |
 | `kblam review index` | regenerate `<review root>/INDEX.md` |
-| `kblam review list [--open]` | one line per record: ID, kind, status, subject digest (12 hex), subject and whether its binding is current (Jev items are listed by `kblam items`) |
+| `kblam review list [--open]` | one line per record: ID, kind, status, subject digest (12 hex), subject and whether its binding is current (decider items are listed by `kblam items`) |
 
 - **`--expect D`.** `decide`, `rebind` and `pin` act on the record the actor inspected. `D` is the
   subject digest that `show` or `list` printed, or a prefix of at least 12 hex digits. The command
@@ -1051,13 +1051,14 @@ copy time. `.kblam/review-receipts/` is kblam's state and is guarded like the re
 - **`review list` vs `items`.** `kblam review list` lists the review records. When there are none it
   prints "kblam review list: no review records. kblam items lists review and rejected items."; when
   none is open, `--open` prints "kblam review list: no open review records. kblam items lists review
-  and rejected items." Jev's review and rejected items are listed by `kblam items`, not here (§7).
+  and rejected items." The decider's review and rejected items are listed by `kblam items`, not here
+  (§7).
 - A decision's `date` is today's. Its `bind` is the subject digest after the command's other
   changes (for `rebind`, after the new bindings).
 - Diagnostics name every identity kblam parsed (record, source version, finding, excerpt ordinal)
   and the command that fixes the problem. They never name one that was not parsed: a malformed file
   has no finding to name. Exit codes are §7's: 0 done (also when obligations remain, which the
-  output lists), 1 refused, 2 usage or config, 3 lock timeout. Exit 4 stays a finding put's Jev or
+  output lists), 1 refused, 2 usage or config, 3 lock timeout. Exit 4 stays a finding put's decider or
   quantity rejection.
 
 `kblam use review` refuses a hex excerpt with "excerpt <n> of F-NNNN is a hex byte rendering,
@@ -1155,13 +1156,13 @@ A section with no records reads `None.`. Cells are escaped as in the findings in
   holds no record, and the registry is absent or empty and readable with the expected shape. A
   damaged or unreadable registry refuses that bridge and leaves the normal old-format warning.
   A missing `tree.hash` bootstraps when the full deterministic validation, including K13–K15,
-  is clean (§8). No Jev is asked. With review records present, the bootstrap also creates the
+  is clean (§8). The decider is not asked. With review records present, the bootstrap also creates the
   registry from the records present. It happens on `kblam validate --record`, on the first write
   (`kblam put` of a finding or a record, and the other record writes) and on `kblam init --update`.
   `rm`, `renumber` and `upgrade` write no review record and no registry, so with records present
   they do not bootstrap: their write leaves `tree.hash` as it is and warns (the texts are in §8).
-  Jev state is never rewritten for a format-2 migration; `kblam upgrade` separately migrates the
-  older Jev state as §7 describes.
+  The decider's state is never rewritten for a format-2 migration; `kblam upgrade` separately
+  migrates the older decider state as §7 describes.
 - **Interrupted writes.** A write that changes more than one file among the two roots and the
   registry first writes `.kblam/journal.json`: the command, the paths it will change and the
   `tree.hash` it found. It then writes each file by temp + fsync + replace (records and findings,
@@ -1182,9 +1183,9 @@ A section with no records reads `None.`. Cells are escaped as in the findings in
 - **Git.** kblam stages and commits nothing. The project commits the records and the review index;
   kblam never stages anything in a nested source repository.
 
-## 6. Jev contradiction and duplicate check (`kblam check`)
+## 6. Decider contradiction and duplicate check (`kblam check`)
 
-### 6.1 Candidate pairs (code, not Jev)
+### 6.1 Candidate pairs (code, not the decider)
 
 Candidate selection must not depend on any one project's writing habits (user, 2026-09-23: the
 earlier design's auto-extracted hex and backtick anchors suited the pilot corpus only). For a new
@@ -1237,16 +1238,16 @@ or changed finding N there are two kinds of candidate:
   - **Vectors are cached** in `.kblam/embeddings.sqlite`, keyed by model name, the model digest
     from `/api/tags`, role (query or document) and the sha256 of the prefixed text. Only uncached
     texts are sent, in requests of at most 64 inputs (larger ones fail inside ollama). Re-pulling a
-    model changes its digest, so its old vectors are never reused. Like the Jev pairs, `put` embeds
-    before taking the lock and, under the lock, embeds only findings the tree gained meanwhile. A
-    re-run on the same machine and model yields the same candidates.
+    model changes its digest, so its old vectors are never reused. Like the decider's pairs, `put`
+    embeds before taking the lock and, under the lock, embeds only findings the tree gained meanwhile.
+    A re-run on the same machine and model yields the same candidates.
 
 **Scope gating.** Scope is decided in code first: if the `scope` sets of N and E are disjoint
-(e.g. MX-100 vs MX-200), the pair is recorded as `different_scope` and Jev is not asked, whatever
-kind of candidate E is. A scope value containing `/` stands for each of its parts
-(`MX-100/MX-200` = {MX-100, MX-200}), and `any` overlaps every scope (§4). Jev's documented
-weaknesses include literal reading and indirection (typesafe/model-jaggedness_jev-1.13.md), so
-scope gating must not be left to it.
+(e.g. MX-100 vs MX-200), the pair is recorded as `different_scope` and the decider is not asked,
+whatever kind of candidate E is. A scope value containing `/` stands for each of its parts
+(`MX-100/MX-200` = {MX-100, MX-200}), and `any` overlaps every scope (§4). The model's documented
+weaknesses include literal reading and indirection (measured on Jev 1.13;
+typesafe/model-jaggedness_jev-1.13.md), so scope gating must not be left to it.
 
 **Budget and order.** The candidates are at most `max_candidates` (§9, default 30) findings whose
 scopes overlap N's, in rank order: dependencies first, then the scored findings; within each group
@@ -1294,7 +1295,7 @@ replaces). Each check's candidate set, with the reasons each matched, is logged 
   that would otherwise be eligible (under BM25, the linked or nonzero-score ones). `not_raised`
   lists each verdict §6.4's not-raised rule held back, as `verdict`, `existing_id` and `reason`
   (`depends_on` or `reported`); it is `[]` when there is none. `kblam validate --commit` names, in
-  one line, each finding with a Jev check since the last commit whose `similarity` starts `bm25 (`:
+  one line, each finding with a decider check since the last commit whose `similarity` starts `bm25 (`:
   only that fallback label counts, and plain `bm25` (the configured mechanism when
   `embedding_model` is `""`) and `embed` never do.
 
@@ -1307,7 +1308,7 @@ revision question's state is `{"new": {"claim": …, "scope": …}}` alone. Name
 instructions with backtick paths (per TypeSafe guidance; exact rules in desk-jevdocs Q5).
 
 **Where the wording lives.** The question text is a project's, not code's: each kblam.toml carries it
-in `[jev.prompt.relation]` and `[jev.prompt.revision]` (§9), and it is sent verbatim. Code owns what
+in `[decider.prompt.relation]` and `[decider.prompt.revision]` (§9), and it is sent verbatim. Code owns what
 the API contract fixes — the relation option keys, the question `type`s (`choice`, `noul`), the state
 shapes above and `SHAPE_VERSION` — and validates the config: the relation question has exactly the
 keys `instructions` and `criteria`, its criteria are exactly the option keys, each with exactly
@@ -1320,10 +1321,10 @@ text of the shipped default; §9 shows it abbreviated.
 the sha256 of the canonical JSON of `{"shape": SHAPE_VERSION, "relation": <relation question>}`, and
 `revision_prompt_id` the same over `{"shape": SHAPE_VERSION, "revision": <revision question>}`: the
 questions as sent, parsed, so reformatting the TOML does not change an id and any edit to a
-character of the text does. `[jev.thresholds]` records both (§6.4), each question's answers are
+character of the text does. `[decider.thresholds]` records both (§6.4), each question's answers are
 cached under its own id (§6.5), and a mismatch demotes only that question's verdicts, so editing one
 question's wording leaves the other's calibration and cache intact. The combined `prompt_id`, the
-same hash over `{"shape": …, "relation": …, "revision": …}`, is what `[jev.thresholds]` recorded
+same hash over `{"shape": …, "relation": …, "revision": …}`, is what `[decider.thresholds]` recorded
 before M6.10. Such a record is still accepted: it vouches for both questions while it equals the
 current combined id, and for neither once it does not. Recording both styles at once is a
 configuration error. For the shipped default the ids are `6d79e4e0e409` (relation), `d9a34c823fe3`
@@ -1340,7 +1341,7 @@ configuration error. For the shipped default the ids are `6d79e4e0e409` (relatio
 - **revision** (Noul, asked once per changed finding, not per pair): "Does `new` describe a
   correction or revision of an earlier claim, rather than stating a fact directly?"
 
-**Wording guidance** for whoever edits `[jev.prompt]` (kblam does not check it): wording must avoid
+**Wording guidance** for whoever edits `[decider.prompt]` (kblam does not check it): wording must avoid
 negation and keep criteria aligned with instructions (the jaggedness page, items 1 and 7). That
 applies to the free text of `instructions` and each option's `what`. `not_for` is the field
 TypeSafe's criteria schema gives for the boundary with neighbouring options (desk-jev-wording A1),
@@ -1377,12 +1378,13 @@ conservatively and honors a 429 `Retry-After`.
   land in review.
 - Answers are not perfectly repeatable: TypeSafe's consistency cookbook reports about 90.8%
   plurality-label agreement over 15 runs, and a Noul near 0.5 spread 0.43-0.53. Calibration measured
-  a relation-winner flip rate of 3/95 and 2/84 on Jev (§10.6), and 0/95 and 0/84 on Liquid (§10.8),
-  with no Noul change above 0.1 in either run, so pairs are asked once and the cached answer stands.
+  a relation-winner flip rate of 3/95 and 2/84 on Jev (§10.6), 0/95 and 0/84 on Liquid d1.2-ultra
+  (§10.8), and one contradiction verdict flip between passes on d1.3-ultra (§10.9), with no Noul
+  change above 0.1 in the first two runs, so pairs are asked once and the cached answer stands.
 
 ### 6.3 Numbers stay in code
 
-Jev "struggles with tasks that require numeric precision" and cannot compare hex values reliably
+The model "struggles with tasks that require numeric precision" and cannot compare hex values reliably
 (the jaggedness page). For every finding E whose scope overlaps N's, candidate or not (§6.1), when
 N and E both carry a quantity with the same name (compared case-insensitively with whitespace runs
 collapsed), code compares them and reports `quantity_conflict` itself if the units differ (compared
@@ -1390,8 +1392,8 @@ exactly, after collapsing whitespace) or the values differ by more than `quantit
 (§9, default 0): they conflict unless |a − b| ≤ tolerance × max(|a|, |b|), and at 0 any difference
 conflicts (one named quantity has one current value, P6). A `quantity_conflict` rejects the write:
 "F-0102 gives <name> = <value> and this finding gives <value>; rewrite F-0102 in place, correct
-this finding, or rename the quantity if they measure different things". Jev is never asked whether
-two numbers agree; Jev is still asked about the pair's claims.
+this finding, or rename the quantity if they measure different things". The decider is never asked
+whether two numbers agree; it is still asked about the pair's claims.
 
 Two findings that measure different things under one name rename a quantity; a resolution does not
 cover a quantity conflict: `kblam resolve` refuses an item that holds a `quantity_conflict`, and
@@ -1399,20 +1401,20 @@ no resolution suppresses one.
 
 ### 6.4 Decision policy
 
-Thresholds and modes come from the calibration runs (§10.6 and §10.8) and live in `[jev.thresholds]` in
-`kblam.toml` (§9), together with the served model ID and the per-question prompt ids
-(`relation_prompt_id`, `revision_prompt_id`, §6.2) they were measured on.
+Thresholds and modes come from the calibration runs (§10.6 and §10.9) and live in
+`[decider.thresholds]` in `kblam.toml` (§9), together with the served model ID and the per-question
+prompt ids (`relation_prompt_id`, `revision_prompt_id`, §6.2) they were measured on.
 
-A relation verdict v **fires** when Jev's winner is v, p(v) ≥ T_v and confidence ≥ C_v (the rule
-the calibration measured). The revision verdict fires when noul ≥ T_rev.
+A relation verdict v **fires** when the decider's winner is v, p(v) ≥ T_v and confidence ≥ C_v (the
+rule the calibration measured). The revision verdict fires when noul ≥ T_rev.
 
-| Verdict | Fires at (liquid/d1.2-ultra-20261116, the default wording) | Mode | Message |
+| Verdict | Fires at (liquid/d1.3-ultra-20261130, the default wording) | Mode | Message |
 |---|---|---|---|
-| `same_fact` | p ≥ 0.56, confidence ≥ 0.45 | **reject** | "F-0088 already states this; edit F-0088 instead" |
-| `cannot_both_be_true` | p ≥ 0.46, confidence ≥ 0.33 | **reject** | "probable conflict with F-0102 (p=…): rewrite F-0102 in place so it states the current fact, or correct this finding" |
-| `revision` | noul ≥ 0.92 | **reject** | "this reads as a correction; rewrite the original finding instead. A negation opener ("X does not carry Y") or "the KB states the opposite:" can trigger this; state the current fact directly, for example "X carries Z"." |
+| `same_fact` | p ≥ 0.73, confidence ≥ 0.66 | **reject** | "F-0088 already states this; edit F-0088 instead" |
+| `cannot_both_be_true` | p ≥ 0.47, confidence ≥ 0.34 | **reject** | "probable conflict with F-0102 (p=…): rewrite F-0102 in place so it states the current fact, or correct this finding" |
+| `revision` | noul ≥ 0.85 | **reject** | "this reads as a correction; rewrite the original finding instead. A negation opener ("X does not carry Y") or "the KB states the opposite:" can trigger this; state the current fact directly, for example "X carries Z"." |
 | `quantity_conflict` (§6.3) | code | **reject** | §6.3 |
-| `restates_and_extends` | p ≥ 0.50, confidence ≥ 0.37 | **review**; not raised for a pair linked by `depends_on` or against a reported finding (below) | "this restates F-0088 and adds detail; move the detail into F-0088 (kblam edit F-0088)" |
+| `restates_and_extends` | p ≥ 0.31, confidence ≥ 0.14 | **review**; not raised for a pair linked by `depends_on` or against a reported finding (below) | "this restates F-0088 and adds detail; move the detail into F-0088 (kblam edit F-0088)" |
 | `low_confidence` | no verdict fires on the pair and confidence < 0.3 | **review** | "the decision model could not place this against F-0102 (winner …, confidence …); read both" |
 | otherwise | | accept | |
 
@@ -1434,12 +1436,12 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   negation opener ("X does not carry Y") or "the KB states the opposite:" tends to read as a
   correction. The fix is the same as for any correction: `kblam edit` the original finding so it
   states the current fact directly, for example "X carries Z".
-- **Rejected items** (user decision delegated to the coordinator, 2026-09-24). Jev can reject a
+- **Rejected items** (user decision delegated to the coordinator, 2026-09-24). The decider can reject a
   pair of distinct facts, most often "the interface supports X" against "this program does not
   use X", and can read a direct statement as a correction. Rewording to get past a reject is
   forbidden (the skill), so a rejected put records each `same_fact`, `cannot_both_be_true` or
   `revision` verdict that rejected it as a **rejected item** in `.kblam/review.jsonl`, and prints
-  each item's ID with the reject message. `quantity_conflict` is code, not Jev, and records
+  each item's ID with the reject message. `quantity_conflict` is code, not the decider, and records
   nothing.
   - A rejected item does not fail `validate`: its finding is not in the tree. It closes when a put
     of that finding ID succeeds, when the staged finding's fingerprint no longer matches (the next
@@ -1459,7 +1461,7 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
     at the item's fingerprint and the other side is readable at its recorded fingerprint (or the item
     records its state hash), and otherwise saying to leave it as it is and tell the user.
   - The author never resolves its own rejected item: it sends the ID to the adjudicator (§8.1) and
-    carries on. The adjudicator resolves it (below) only when Jev misread it; a put of the
+    carries on. The adjudicator resolves it (below) only when the decider misread it; a put of the
     unchanged staged finding then reports that verdict as "resolved as distinct, not raised" and
     goes through.
   - With `[kb] adjudicators` set, the hooks deny `kblam resolve` to an agent type that is not
@@ -1487,7 +1489,7 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   other in `depends_on`, because the link says one is meant to build on the other, or when the
   existing finding is reported (§4) and the new one is not, because no finding may build on a
   reported one (K11), so the detail cannot move into it. A finding ID mentioned in the text is not
-  a link. Jev is still asked and the answer cached, so adding or removing a link re-decides the
+  a link. The decider is still asked and the answer cached, so adding or removing a link re-decides the
   pair from the cached answer; the rule applies after the `low_confidence` fallback and the
   mismatch demotion (below), so a held-back verdict never turns into a `low_confidence` item. The
   other verdicts, `quantity_conflict` included, still fire on a linked or reported pair, so a link
@@ -1518,7 +1520,7 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   for the missing side of a `revision` item, so raising an open item again doesn't duplicate it.
   An unchecked item's ID is `U-` and the same hash of [finding ID, fingerprint].
 - **Resolutions.** `kblam resolve <item> --distinct "<reason>"` closes a review or rejected item
-  that Jev misread, closes every other open review or rejected item on the same sides, and records
+  that the decider misread, closes every other open review or rejected item on the same sides, and records
   a resolution, so those sides are not raised again. For an item on a pair it records that the two
   findings state distinct facts, and the reason names what differs (component, operation,
   condition, model or quantity) for a later reader. For a `revision` item it records that the
@@ -1540,7 +1542,7 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
     committed, append-only file (one JSON object per line: the sides as (ID, state hash) pairs, the
     kind `distinct` or `not_revision`, the reason and the date). Git merges it with the
     `merge=union` driver, and only kblam writes it (the §8 hooks deny other writes). Its sides are
-    state hashes (§6.5), so a resolution reaches every clone and survives edits Jev does not see
+    state hashes (§6.5), so a resolution reaches every clone and survives edits the decider does not see
     (evidence, quantities, label, title), and it lapses when the claim or scope changes. It holds
     at any model and prompt. A pair whose resolution lapsed is raised again like any other, and its
     item then shows the earlier reason and both claims (Review, above); for that display only, the
@@ -1551,7 +1553,7 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   - Before M6.10 a resolution was a row of `.kblam/pairs.sqlite` on (ID, fingerprint) sides, and
     held only on the machine that recorded it. `kblam upgrade` moves each row whose sides are still
     current into `kblam.resolutions.jsonl` (§7); nothing else reads those rows.
-- **Unchecked** items are per finding: some Jev question for it got no answer (§6.5). They close
+- **Unchecked** items are per finding: some decider question for it got no answer (§6.5). They close
   when `kblam check --pending` gets an answer to every question for that finding, or when its
   fingerprint changes.
 - `kblam check` and `kblam audit` run on findings already in the tree, so a reject verdict they
@@ -1570,29 +1572,31 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
 - On Jev, there was no separate review band below the reject verdicts: at each verdict the best
   calibration point with precision ≥ 0.5 was the reject point itself (§10.6). On Liquid, the
   reject verdicts also chose their reject points at both floors; `restates_and_extends` reaches
-  review only (held-out P 0.83, §10.8).
+  review only (held-out P 0.83 in the 2026-11-24 run, §10.8; 0.79 in the 2026-12-02 run, §10.9).
 - **`low_confidence`** comes from a post-hoc look at the calibration pairs, not from a
   pre-registered held-out result (Appendix B.3). Its cut is `low_confidence_review` in
-  `[jev.thresholds]`, and absent means off. The cut is 0.3 since 2026-09-24 (coordinator, on the
+  `[decider.thresholds]`, and absent means off. The cut is 0.3 since 2026-09-24 (coordinator, on the
   user's delegation of this question), after the first cut, 0.49 (user, 2026-09-22), raised 425
   review items in the calibration-topic migration and none of them led to a merge. On Liquid
   (2026-11-24), 37 of the 179 labelled relation pairs have no verdict fired and confidence below
   0.49; 17 of those are missed positives. Below 0.3 are 10 pairs, 9 missed positives. The
-  coordinator kept the 0.3 cut on 2026-11-25. Field monitoring (§10.7) decides whether it stays.
+  coordinator kept the 0.3 cut on 2026-11-25. On d1.3-ultra (2026-12-02), 29 of the 179 relation
+  pairs fell below 0.49, 9 of them positives, and 3 below 0.3, 2 of them positives, so the cut stays
+  0.3 (§10.9). Field monitoring (§10.7) decides whether it stays.
 - **Numeric paraphrase false reject (known):** "removes about a quarter of the difference" vs
   "leaves about three quarters of it" fired `cannot_both_be_true` at p 0.94 in both runs (TOP-008).
   The user decided (2026-09-22) that contradictions block the write anyway; the author rewrites
   one finding's wording (or merges the two, since they state one fact).
 - **Model or prompt mismatch:** if the served model ID of any answer a check used (fresh or cached)
-  differs from the one recorded in `[jev.thresholds]`, no Jev verdict of that check rejects: every
-  one that fires becomes a review item, and kblam warns, naming both ids, that re-calibration (§10)
-  is needed. If the id of a question's wording in `[jev.prompt]` (§6.2) differs from the one
+  differs from the one recorded in `[decider.thresholds]`, no decider verdict of that check rejects:
+  every one that fires becomes a review item, and kblam warns, naming both ids, that re-calibration
+  (§10) is needed. If the id of a question's wording in `[decider.prompt]` (§6.2) differs from the one
   recorded for it, the same holds for that question's verdicts only; the other question's
-  thresholds still apply. `quantity_conflict` still rejects, because it doesn't involve Jev.
-- **Only enabled verdicts are asked.** A verdict with no entry in `[jev.thresholds]` is disabled.
+  thresholds still apply. `quantity_conflict` still rejects, because it doesn't involve the decider.
+- **Only enabled verdicts are asked.** A verdict with no entry in `[decider.thresholds]` is disabled.
   The relation question is asked only if a relation verdict or `low_confidence_review` is set;
-  the revision question only if `revision` is. A KB with no `[jev.thresholds]` sends nothing to
-  Jev and runs only §6.3 (the CLI says so on stderr).
+  the revision question only if `revision` is. A KB with no `[decider.thresholds]` sends nothing to
+  the decider and runs only §6.3 (the CLI says so on stderr).
 - **Direction.** The finding being written or checked is always `new`, so editing an older finding
   asks the reverse of the direction calibration measured (calibration's extending claim was always
   `new`). In the M5 smoke, editing F-0001 raised "F-0001 restates F-0004": when the finding being
@@ -1604,14 +1608,14 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
 
 ### 6.5 Cache, cost and failure handling
 
-- **Cache key.** Answers in `.kblam/pairs.sqlite` are keyed by (`[jev] expected_served_model`, the
+- **Cache key.** Answers in `.kblam/pairs.sqlite` are keyed by (`[decider] expected_served_model`, the
   question's own prompt id (§6.2), kind, the state hash of E or "" for a revision question, the
   state hash of N), and a row is used only when the served model it recorded equals
   `expected_served_model`. A side's **state hash** is the first 12 hex digits of the sha256 of the
   canonical JSON of that side's state exactly as sent (`{"claim": …, "scope": …}`, §6.2). A pair
   is re-asked only when a claim or scope changes, the question's wording changes (any edit to its
-  `[jev.prompt]` table changes its id), or the expected model changes. An edit Jev does not see
-  (evidence, quantities, label, title) re-asks nothing. A finding still counts as checked at its
+  `[decider.prompt]` table changes its id), or the expected model changes. An edit the decider does
+  not see (evidence, quantities, label, title) re-asks nothing. A finding still counts as checked at its
   fingerprint, not its state hash, because an evidence change can change its links and so its
   candidates (§6.1).
   - Answers cached before M6.10 were keyed by the combined prompt id and v1 fingerprints; `kblam
@@ -1628,23 +1632,23 @@ the calibration measured). The revision verdict fires when noul ≥ T_rev.
   cached answer, so the next audit is a full baseline, not only what changed. An existing KB keeps its
   pinned model until its `kblam.toml` is edited.
 - **Cost** is $0.042 per million input tokens; output tokens are free (observed on Liquid,
-  2026-11-24). Measured on Liquid d1.2-ultra with the default wording: a relation pair is about
+  2026-11-24). Measured on Liquid d1.3-ultra with the default wording: a relation pair is about
   640 input tokens ($0.000027), a revision question about 150 ($0.000006); most of the relation
   count is the fixed question text. The 136-item calibration set plus the 84 constructed pairs,
   run twice, was 242,656 input tokens and $0.010192. So one write with 30 candidates ≈ 19k tokens
   ≈ $0.0008, and a one-time baseline over ~4,500 candidate pairs ≈ 2.9M tokens ≈ $0.12 (longer
   claims raise both); after that, roughly $1 a month at the same volume. Log actual `usage.cost`
   from each response to `calls.jsonl`; `kblam cost` summarises it.
-- **Model drift.** kblam requests `[jev] model`, `liquid/d1.2-ultra`: a version, not a moving
-  alias. Each response names the dated snapshot that served it (`liquid/d1.2-ultra-20261116`).
+- **Model drift.** kblam requests `[decider] model`, `liquid/d1.3-ultra`: a version, not a moving
+  alias. Each response names the dated snapshot that served it (`liquid/d1.3-ultra-20261130`).
   OpenRouter accepts the undated model ID and serves the dated snapshot; kblam detects a new
   snapshot rather than preventing one. Two settings name the expected snapshot.
-  `[jev] expected_served_model` decides which answers the cache stores and reuses: an answer from
+  `[decider] expected_served_model` decides which answers the cache stores and reuses: an answer from
   another snapshot serves the check that asked for it, is never reused, and `kblam cost` counts it.
-  `[jev.thresholds] served_model` decides whether the thresholds apply
+  `[decider.thresholds] served_model` decides whether the thresholds apply
   (§6.4). Both name the snapshot the thresholds were measured on, and both change together after a
   recalibration (§10). Every cache row records the snapshot that served it.
-- **Network or API failure is never a silent pass.** A Jev question that gets no answer (the request
+- **Network or API failure is never a silent pass.** A decider question that gets no answer (the request
   failed after the client's retries, or no API key could be read) leaves the finding unchecked:
   `put` still moves it in and exits 0, printing the unchecked item (§6.4), and the next
   `kblam validate` fails until `kblam check --pending` gets every answer. A question that failed
@@ -1663,10 +1667,10 @@ prints the kblam version and, for an install that records the commit it was buil
 |---|---|
 | `kblam new <topic> "<title>"` | allocate the next ID (below), write a skeleton to `.kblam/staging/F-NNNN-<slug>.md`, print the path |
 | `kblam edit <id>` | copy an existing finding to staging for rewriting in place (P1), record its edit base (below) and print the path; refused while a copy of that ID is staged |
-| `kblam put <file>` | **the only way into `findings/` and the review root**; a `source-challenge-`/`claim-task-`/`checked-use-` file is a record put (§5.2.5). For a finding: validate the KB as it would be after the move + Jev check + move into place + regenerate the index and `tree.hash` (below). A staged file with an existing ID replaces that finding in place (the old file is removed if the slug or topic changed). Any refusal leaves `findings/` unchanged; an I/O failure part-way through is reported by the journal (§5.2.6). A `same_fact` or `cannot_both_be_true` reject on a pair already resolved `distinct` at another state hash installs the finding with an open review item instead (§6.4). A refusal that recorded item(s) adds "The recorded item(s) are listed by kblam items." to its last line, before the skill pointer. |
+| `kblam put <file>` | **the only way into `findings/` and the review root**; a `source-challenge-`/`claim-task-`/`checked-use-` file is a record put (§5.2.5). For a finding: validate the KB as it would be after the move + decider check + move into place + regenerate the index and `tree.hash` (below). A staged file with an existing ID replaces that finding in place (the old file is removed if the slug or topic changed). Any refusal leaves `findings/` unchanged; an I/O failure part-way through is reported by the journal (§5.2.6). A `same_fact` or `cannot_both_be_true` reject on a pair already resolved `distinct` at another state hash installs the finding with an open review item instead (§6.4). A refusal that recorded item(s) adds "The recorded item(s) are listed by kblam items." to its last line, before the skill pointer. |
 | `kblam validate [--all-warnings]` | all deterministic rules (§5, K13–K15 included) plus open review and unchecked items (an open review item fails, including one a demoted reject leaves, §6.4; open rejected items do not count); prints warnings and pending claim tasks without failing; the K14 warnings on findings that are not staged, changed or new are summarized in one count line, and `--all-warnings` prints them in full instead and leaves out the count line; no network; non-zero exit on failure. Its failure line counts the errors and names the root that holds them: "N error(s) in findings/", "in research-review/", or "in findings/ and research-review/" |
-| `kblam validate --record` | check (as `kblam check` with no IDs, so this form may ask Jev) the findings not yet checked at their current fingerprint, then, on a clean result, write `tree.hash` for the current tree: the explicit way to accept a legitimate out-of-band change such as `git pull` or `git checkout`. With no `tree.hash` yet, as on a fresh clone, it asks Jev nothing: it runs the full deterministic validation, records a clean tree, marks every finding as accepted from the repository and creates the registry from any review records present (§8 item 3). `--forget-missing` also drops review record IDs whose records are gone from the registry, printing each (§5.2.6). |
-| `kblam validate --commit` | as `kblam validate`, for the commit being made: the rules judge the git index (what the commit will hold), not the working tree, with the checks of §8 item 4; what the pre-commit hook runs. It also names in one line the findings with a Jev check since the last commit that ran on the BM25 fallback instead of embeddings; the line is informational and does not refuse the commit. With `--record` it still writes `tree.hash` from the working tree: `tree.hash` records what is on disk. |
+| `kblam validate --record` | check (as `kblam check` with no IDs, so this form may ask the decider) the findings not yet checked at their current fingerprint, then, on a clean result, write `tree.hash` for the current tree: the explicit way to accept a legitimate out-of-band change such as `git pull` or `git checkout`. With no `tree.hash` yet, as on a fresh clone, it asks the decider nothing: it runs the full deterministic validation, records a clean tree, marks every finding as accepted from the repository and creates the registry from any review records present (§8 item 3). `--forget-missing` also drops review record IDs whose records are gone from the registry, printing each (§5.2.6). |
+| `kblam validate --commit` | as `kblam validate`, for the commit being made: the rules judge the git index (what the commit will hold), not the working tree, with the checks of §8 item 4; what the pre-commit hook runs. It also names in one line the findings with a decider check since the last commit that ran on the BM25 fallback instead of embeddings; the line is informational and does not refuse the commit. With `--record` it still writes `tree.hash` from the working tree: `tree.hash` records what is on disk. |
 | `kblam approve-config` | show how `kblam.toml` differs from the last commit (from the template `kblam init` writes when no commit holds it), check it loads, and on an interactive terminal ask a person to approve it for commits on this machine; with no terminal, approve nothing and exit 1 |
 | `kblam check [F-…]` | §6 check of the named findings, or of every finding with no complete check at its current fingerprint; writes nothing under `findings/`; what fires becomes review items, each printed with the earlier resolution and both claims when its pair was resolved distinct before (§6.4) |
 | `kblam check --pending` | re-run the check of each finding with an open unchecked item |
@@ -1674,34 +1678,34 @@ prints the kblam version and, for an install that records the commit it was buil
 | `kblam index` | regenerate `findings/INDEX.md` from frontmatter and write `tree.hash` (by the tree.hash rule, §8). Deterministic: a fixed header line, topics in sorted order, one table row per finding (ID link, title, label, scope) in ID order, no timestamps. |
 | `kblam ack <dependent> <target>` | record the target's current fingerprint in the dependent's `depends_on` after re-reading the target (K3). Edits only that value (round-trip YAML), then rewrites `tree.hash` by the tree.hash rule. `--all <target>` is deliberately absent: each dependent is re-read and acked on its own. `ack` first prints the target's claim as it stood at the recorded fingerprint (the version in git history that has it, found for an old-format stamp too) beside its current claim, so the re-reading has something to read. |
 | `kblam deps <id>` | list the finding's dependents and dependencies, with suspect ones marked |
-| `kblam resolve <item-id> --distinct "<reason>"` | close a review or rejected item that Jev misread, including the review item a demoted reject leaves (§6.4), and record the resolution |
+| `kblam resolve <item-id> --distinct "<reason>"` | close a review or rejected item that the decider misread, including the review item a demoted reject leaves (§6.4), and record the resolution |
 | `kblam resolve <item-id> --reaffirm` | close a review item on a pair resolved distinct before, when the earlier reason still holds, recording that resolution again at the findings' current state hashes with its first reason and date (§6.4); the way to settle a demoted reject whose earlier reason still holds |
 | `kblam resolve <item-id> --withdrawn "<reason>" [--merged-into F-NNNN]` | close a rejected item whose finding was never installed and whose staged copy is gone (§6.4), recording the reason as that item's close reason in `.kblam/review.jsonl` and nothing in `kblam.resolutions.jsonl`, so the pair may be raised again; `--merged-into` names the finding that now states what the withdrawn one stated |
 | `kblam rm <id> --merged-into <target>` | remove a finding after a merge moved everything it stated into `<target>` (§8.1). Refused while another finding depends on it (edit each dependent to depend on `<target>` first), while `<target>` is not in the KB, or while one of its quantities is missing from `<target>` with the same value and unit. Under the lock it removes the file and a topic folder left empty, regenerates `INDEX.md`, applies the tree.hash rule and closes the finding's open items; the reason for the removal goes in the commit message. Refused also while a review record that is not retired links the finding; a retired record no longer links, so the refusal hands the dead end to the adjudicator, who retires each record that links it and then merges it into `<target>` (below). Records never follow a removed finding ("`rm` and `renumber` vs review records" below). An adjudicator's command (§8 item 2). |
 | `kblam renumber <path>` | give a new ID to one of two findings that share an ID, which K1 reports after the work of two clones is merged: rewrite that file's `id` and filename, re-key each `depends_on` entry whose recorded fingerprint (in either format, §5.1) shows it means that finding, append a copy under the new ID of each resolution whose state hash shows it means that finding (§6.4), so the verdicts it settled are not raised again, and list the other mentions of the old ID, each with the step that changes one through kblam where it meant the renumbered finding (below). A re-keyed finding's bytes change, so each claim task or checked use bound to it is made stale, and renumber lists each with the rebind command, as `put` does (§5.2.4). Refused when a review record that is not retired links the selected finding; a retired record no longer links, so the dead end goes to the adjudicator, who retires each record that links the selected file and then renumbers it ("`rm` and `renumber` vs review records" below). Records are never edited to follow it. |
-| `kblam items [--reworded] [--stats]` | list the open review, rejected and unchecked items, with the earlier resolution and both claims under an item on a pair resolved distinct before (§6.4). This lists the Jev items; `kblam review list` lists the review records instead, and says so when it has none. `--reworded` lists each rejected item whose finding later went in at a different fingerprint while the other side of the pair stayed as it was: a correction or rewording to pass, for the adjudicator to tell apart (§6.4); `put` records the fingerprint that went in when it closes a rejected item. A rejected item whose finding was never installed and whose staged copy is gone names the `--withdrawn` step, not a `--distinct` step that would fail. `--stats` counts, per verdict, the items closed as distinct and those closed otherwise (§10.7) |
+| `kblam items [--reworded] [--stats]` | list the open review, rejected and unchecked items, with the earlier resolution and both claims under an item on a pair resolved distinct before (§6.4). This lists the decider items; `kblam review list` lists the review records instead, and says so when it has none. `--reworded` lists each rejected item whose finding later went in at a different fingerprint while the other side of the pair stayed as it was: a correction or rewording to pass, for the adjudicator to tell apart (§6.4); `put` records the fingerprint that went in when it closes a rejected item. A rejected item whose finding was never installed and whose staged copy is gone names the `--withdrawn` step, not a `--distinct` step that would fail. `--stats` counts, per verdict, the items closed as distinct and those closed otherwise (§10.7) |
 | `kblam recheck [F-…]` | run the `check:` commands (§4) of the named findings, in the order given, or of every finding, in ID order. At an interactive terminal it first shows a person each command that is new, changed, or whose named files changed since its approval, and asks; without one it runs only the approved commands and reports each other one as not approved, printing with it the block from which an agent approves it (the default) or, when `kblam.toml` sets `recheck_person_approval = true`, a line saying that only a person at a terminal approves it ("`kblam recheck`" below) |
 | `kblam recheck F-… --approve <digest>` | approve and run the one check whose block printed that digest: it covers the finding ID, the `check:` string exactly as written and the sha256 of every file the command names, so a changed command or file refuses it and prints the block and digest to approve instead; refused when `kblam.toml` sets `recheck_person_approval = true` |
 | `kblam recheck --list` | print each `check:` command with its approval state on this machine; run nothing |
 | `kblam upgrade` | migrate a KB and this machine's state to the formats M6.10 introduces: fingerprint v2 (§5.1), committed resolutions (§6.4) and cache keys by state hash (§6.5). Once per KB, whose re-stamped findings are then committed, and once on each machine ("`upgrade`" below) |
-| `kblam calibrate <pairs.jsonl>` | (not yet built) run the §10 procedure on a labelled set: every pair twice, the flip rate and the answers' resolution, thresholds chosen on the calibration half by the §10.3 rule, held-out precision and recall with counts and exact 95% intervals, and a proposed `[jev.thresholds]` for a person to copy (it never edits `kblam.toml`) |
+| `kblam calibrate <pairs.jsonl>` | (not yet built) run the §10 procedure on a labelled set: every pair twice, the flip rate and the answers' resolution, thresholds chosen on the calibration half by the §10.3 rule, held-out precision and recall with counts and exact 95% intervals, and a proposed `[decider.thresholds]` for a person to copy (it never edits `kblam.toml`) |
 | `kblam cost` | spend summary from `calls.jsonl` |
-| `kblam prompt-id` | print the ids of this project's Jev prompt (its `[jev.prompt]` tables): the combined id, then each question's own, which `[jev.thresholds]` records and calibration is tied to (§6.2, §9) |
-| `kblam jev-smoke` | ask Jev one synthetic relation pair and one revision question and report the answers, the served model and the cost: a live check of the key, the endpoint and the model. Exit 1 unless the pair comes back `same_fact` and the noul is at least 0.5 |
+| `kblam prompt-id` | print the ids of this project's decider prompt (its `[decider.prompt]` tables): the combined id, then each question's own, which `[decider.thresholds]` records and calibration is tied to (§6.2, §9) |
+| `kblam decider-smoke` | ask the decider one synthetic relation pair and one revision question and report the answers, the served model and the cost: a live check of the key, the endpoint and the model. Exit 1 unless the pair comes back `same_fact` and the noul is at least 0.5 |
 | `kblam hook <event>` | entry point for Claude Code hooks (§8) |
 | `kblam opencode-hook` | entry point for the OpenCode plugin (§8.4): one JSON request on stdin, one answer on stdout, always exit 0; not for direct use |
 | `kblam init [--opencode\|--no-opencode] [--update]` | set up the current git repository for kblam (§7.1); `--opencode` writes the OpenCode plugin, skill copy and reading block even without a project marker, `--no-opencode` leaves them out, `--update` rewrites the files kblam owns to the installed version |
 | `kblam migrate …` | planned, not specified and not built: helpers for splitting an existing document into findings (§11 step 3, §13) |
-| `kblam challenge …`, `kblam task …`, `kblam use review …`, `kblam use review-all …`, `kblam review …` | source challenges, claim tasks, checked uses, decisions and the review index (§5.2.5). `kblam review list` lists review records, not the Jev items: `kblam items` lists those (above) |
+| `kblam challenge …`, `kblam task …`, `kblam use review …`, `kblam use review-all …`, `kblam review …` | source challenges, claim tasks, checked uses, decisions and the review index (§5.2.5). `kblam review list` lists review records, not the decider items: `kblam items` lists those (above) |
 
-Exit status: 0 success, including a `put` whose Jev questions went unanswered (the finding is in,
+Exit status: 0 success, including a `put` whose decider questions went unanswered (the finding is in,
 with an open unchecked item); 1 refused (validation errors, open review or unchecked items, a
-request kblam will not carry out, Jev unavailable to `jev-smoke`, files under `.kblam/` that git
-tracks (§8), state from before fingerprint v2 that `kblam upgrade` has not migrated; `check` and
-`audit` also exit 1 when the run left an item open, which an unavailable Jev does, and `recheck`
-when a check failed, could not run or was not approved, or a finding could not be read); 2 no usable
-`kblam.toml` or bad arguments; 3 timed out waiting for `.kblam/lock`; 4 `put` rejected by the Jev
-check or a quantity conflict (`findings/` unchanged).
+request kblam will not carry out, the decider unavailable to `decider-smoke`, files under `.kblam/`
+that git tracks (§8), state from before fingerprint v2 that `kblam upgrade` has not migrated; `check`
+and `audit` also exit 1 when the run left an item open, which an unavailable decider does, and
+`recheck` when a check failed, could not run or was not approved, or a finding could not be read); 2 no
+usable `kblam.toml` or bad arguments; 3 timed out waiting for `.kblam/lock`; 4 `put` rejected by the
+decider check or a quantity conflict (`findings/` unchanged).
 
 **`new`.** The next ID is one above the highest ID in the KB root and in staging, and above every ID
 in the git history of the KB root on any ref (`git log --all`: local branches, remote-tracking ones
@@ -1764,7 +1768,7 @@ rebinds it; kblam put prints the kblam review rebind command for it."
   staged file into `findings/`, so the next copy `kblam edit` stages can carry a different name, and
   the refusal never computes a path from the installed name.
 - **The removal runs before the put.** A put of F-0012 that states F-0020's fact is refused while
-  F-0020 is installed: K9 or Jev's `same_fact` sees two installed findings stating one fact. A
+  F-0020 is installed: K9 or the decider's `same_fact` sees two installed findings stating one fact. A
   `same_fact` on a pair already resolved `distinct` at another state opens a review item instead
   (§6.4); a pair never resolved `distinct` is still refused, and K9, when it fires, refuses too. So
   the sequence edits a staged copy to add what F-0012 lacks, removes F-0020, and only then puts the
@@ -1969,13 +1973,13 @@ besides the removed file it rewrites only `INDEX.md`, which no record binds.
   introduces in other findings (present after the move and absent before it) block a put; errors
   that were already there are printed as warnings. So one broken finding does not block every
   writer, and two broken findings can be fixed one put at a time (M6.10).
-- **The Jev check** (M5) runs once validation passes. `put` asks Jev *before* taking the lock (so
-  slow network calls don't hold other writers), then under the lock recomputes the candidates
-  against the current tree and decides. Pairs already asked are answered from memory or the cache:
-  normally only pairs the tree gained meanwhile are asked under the lock, and after an embedding
-  failure under the lock, every pair of the BM25 ranking that was not asked before it (§6.1). A
-  reject leaves `findings/` unchanged and exits 4; a question with no answer makes the write
-  unchecked (§6.5).
+- **The decider check** (M5) runs once validation passes. `put` asks the decider *before* taking the
+  lock (so slow network calls don't hold other writers), then under the lock recomputes the
+  candidates against the current tree and decides. Pairs already asked are answered from memory or the
+  cache: normally only pairs the tree gained meanwhile are asked under the lock, and after an
+  embedding failure under the lock, every pair of the BM25 ranking that was not asked before it
+  (§6.1). A reject leaves `findings/` unchanged and exits 4; a question with no answer makes the
+  write unchecked (§6.5).
 - **The move.** `put` writes the finding to `<KB root>/<topic>/<name>`, removes the old file when
   the slug or topic changed (and a topic folder that leaves empty), regenerates `INDEX.md`, applies
   the tree.hash rule (§8), deletes the edit-base record and, when the file was under
@@ -2003,7 +2007,7 @@ message, only when its holder's process is not running or its last refresh is ol
 broken however long it holds the lock. `.kblam/lock.break` ensures that only one waiter breaks it.
 
 **`upgrade`** (M6.10). `kblam upgrade` migrates what was recorded before fingerprint v2 (§5.1). It
-works under the lock, asks Jev nothing, and prints what it did, step by step; a second run finds
+works under the lock, asks the decider nothing, and prints what it did, step by step; a second run finds
 nothing to do and says so. Review records and their receipts already require v2 fingerprints
 and are never migrated by `upgrade`; its format-1 tree.hash bridge is §8's only exception.
 - *In the KB.* Each `depends_on` value that is its target's current v1 fingerprint gets the
@@ -2024,7 +2028,7 @@ and are never migrated by `upgrade`; its format-1 tree.hash bridge is §8's only
   already), and the lapsed ones are dropped. Cached answers under the current wording whose sides
   are current findings move to their question's own prompt id and the sides' state hashes (§6.5),
   and the rest are dropped.
-- *The prompt ids.* While `[jev.thresholds]` records the combined `prompt_id` of the current
+- *The prompt ids.* While `[decider.thresholds]` records the combined `prompt_id` of the current
   wording, `upgrade` prints the per-question ids for a person to record in its place (§6.2) and then
   approve (`approve-config`); it never edits `kblam.toml`. When the recorded `prompt_id` is another
   wording's, the thresholds were calibrated on other wording, and `upgrade` says so and prints no
@@ -2033,7 +2037,7 @@ and are never migrated by `upgrade`; its format-1 tree.hash bridge is §8's only
   resolutions in `pairs.sqlite`, the commands that would read that state as changes refuse (exit
   1), naming `kblam upgrade`: `validate` (and so the pre-commit hook), `put`, `check`, `audit`,
   `resolve`, `items` and `rm`. Read as it is, every open item would close as if its finding had
-  changed, and every finding would be checked with Jev again. The Stop hook notes it and checks
+  changed, and every finding would be checked with the decider again. The Stop hook notes it and checks
   nothing until then (§8).
 - *The tree.hash line.* Its line is "recorded .kblam/tree.hash for the tree", or one of these, each
   verbatim, when the rule left the marker alone:
@@ -2051,7 +2055,7 @@ and are never migrated by `upgrade`; its format-1 tree.hash bridge is §8's only
     a format-1 marker or when the review root folder does not exist.
 
 **`kblam recheck`** (user, 2026-09-26). A `check:` string is written by an agent, reaches every
-clone through `git pull` from anyone who can push, and is read by neither the K rules nor Jev, and
+clone through `git pull` from anyone who can push, and is read by neither the K rules nor the decider, and
 an agent may be allowed to run `kblam` without asking (a `Bash(kblam:*)` permission, say). If
 `recheck` ran whatever `check:` says, a command someone put into a finding would run without anyone
 having seen it. So a check runs only in `kblam recheck`, never from a hook, `validate`, `put`,
@@ -2120,7 +2124,7 @@ third party puts into the knowledge base, not an agent on this machine set on ru
 - *Running.* Just before a check runs, its named files are hashed again; a change since its approval
   (an earlier check in the same run may have made it) means it is not run. It runs from the
   repository root with stdin closed, in a process group of its own (a new session on POSIX), with
-  kblam's environment minus the variable the Jev API key is read from (`key_env`, §9). A check
+  kblam's environment minus the variable the decider API key is read from (`key_env`, §9). A check
   passes when it exits 0. It fails on any other exit or a signal, and on running past `[kb]
   recheck_timeout_seconds` (§9, default 600), when it and every process it started are killed
   (`killpg`; on Windows the check starts suspended in a job object of its own, which is terminated,
@@ -2225,7 +2229,7 @@ files `init` writes.
   PowerShell 7. A command that isn't found exits 127, which Claude Code ignores silently
   (desk-hooks H7); the `||` branch turns that into a message the user sees. (`kblam hook` itself
   always exits 0, §8.) `timeout` is in seconds (desk-hooks H8): 30 for PreToolUse, 300 for Stop and
-  SubagentStop, whose check can ask Jev and wait for the lock. A timed-out hook fails open. The git
+  SubagentStop, whose check can ask the decider and wait for the lock. A timed-out hook fails open. The git
   pre-commit hook (§8 item 4) is the backstop in every case.
 
 **As built.**
@@ -2273,7 +2277,7 @@ files `init` writes.
   groups get a Write of `<repo>/kblam-init-hook-check.txt`, and Stop and SubagentStop get
   `stop_hook_active: false` with no `agent_type`. A hook answered if it exited 0 with no output
   or with JSON other than the did-not-run message. On a KB whose `tree.hash` is stale, the Stop
-  run does the real check and may ask Jev.
+  run does the real check and may ask the decider.
 - *`{{kb_root}}`* is replaced as text in the rule and the skill, and inside the JSON string
   values of the hook entries after parsing.
 
@@ -2348,7 +2352,7 @@ and one skill pointer.
 where requests go, so an agent that could change it could weaken every check or redirect the key.
 Items 1 and 2 deny writing it and removing it (the repository's own `kblam.toml`, not a file of that
 name elsewhere), in the same way as `.kblam/`, with the reason "kblam: <what> denied. kblam.toml sets
-the rules kblam enforces and where kblam sends the Jev API key, so only a person changes it; ask the
+the rules kblam enforces and where kblam sends the decider API key, so only a person changes it; ask the
 user to make the change you need." plus the skill pointer. A person edits it by hand and approves
 the change before committing it (item 4) (user, 2026-09-25). §8.3 says whom each of these
 protections guards against.
@@ -2358,9 +2362,9 @@ them" (format 2, §5.2.6). Every write to either root compares that digest with 
 *before* its write, under the lock. When they match it records the new format-2 digest afterwards.
 With no `tree.hash`, an empty findings tree with no review record is kblam's; a populated tree
 bootstraps only when the full deterministic rules pass, including K13–K15. A clean bootstrap
-marks every finding as accepted from the repository (item 3) and asks no Jev. With review records
-present, it also creates the registry from those present, and a first write creates that registry
-even when the bootstrap fails, since the registry does not depend on `tree.hash`. A failed
+marks every finding as accepted from the repository (item 3) and asks the decider nothing. With
+review records present, it also creates the registry from those present, and a first write creates
+that registry even when the bootstrap fails, since the registry does not depend on `tree.hash`. A failed
 bootstrap leaves the marker missing and warns:
 "kblam <command>: there is no .kblam/tree.hash (a new clone, or .kblam/ was deleted), and the tree
 as it was before this write fails kblam validate, so kblam did not record tree.hash for it; the
@@ -2501,13 +2505,13 @@ exits 0; the decision travels only in the JSON on stdout (desk-hooks H4–H6).
      still tracks files under `.kblam/` and neither root changed, and "If you cannot do what the
      block said, tell the user".
    - **A new clone.** A populated `findings/` or review root with no `tree.hash`, as in a fresh
-     clone or after `.kblam/` was deleted, counts as changed. Checking every finding with Jev
+     clone or after `.kblam/` was deleted, counts as changed. Checking every finding with the decider
      there could not finish within the hook's 300 s timeout for a KB of the pilot's size (at six
      workers, the 4,077 pairs of the pilot's migration would each need an answer in under
      0.44 s), so the hook runs only the full deterministic rules, including K13–K15, which the
      committing machines' pre-commit hooks already ran, and blocks on their failures as above
      (M6.10, M6.11). The hook records nothing. `kblam validate --record` records the tree without
-     asking Jev and marks every finding as accepted from the repository, and so does the first
+     asking the decider and marks every finding as accepted from the repository, and so does the first
      clean write, by the tree.hash rule's bootstrap (above). With review records present, both
      also create the registry from the records present, and a write creates it even when the tree
      does not bootstrap. Later checks cover what changes after the clone, and `kblam audit` checks
@@ -2560,7 +2564,7 @@ exits 0; the decision travels only in the JSON on stdout (desk-hooks H4–H6).
    **What is validated** (M6.10). `--commit` runs the K rules on the commit git is making, not the
    working tree: its view is built from the git index, the bytes the commit will hold. Before
    M6.10 it validated the working tree only, so it could pass a commit that left out part of a put
-   (a new finding staged without its regenerated `INDEX.md`), and one open item, or a Jev outage,
+   (a new finding staged without its regenerated `INDEX.md`), and one open item, or a decider outage,
    blocked every commit on the machine, code-only commits included. Now:
    - Worktree changes under the two roots that the commit does not hold are ignored, and one
      note names them: "this commit validates the index, not the working tree; these worktree
@@ -2611,7 +2615,7 @@ exits 0; the decision travels only in the JSON on stdout (desk-hooks H4–H6).
 6. **Agent guidance** (§8.2): a path-scoped rule for reading findings and a skill for writing them.
    Every message that stops a write names the skill with the line "Load the kblam-write skill for
    how to fix this.": items 1–4, and every `put` refusal. For `put` that means the final line of a
-   K-rule reject (exit 1) and of a Jev or quantity reject (exit 4), and every error `put` stops on
+   K-rule reject (exit 1) and of a decider or quantity reject (exit 4), and every error `put` stops on
    except a config error (exit 2): the edit-base guard and bad-file refusals (exit 1, §7) and a lock
    timeout (exit 3).
 
@@ -2627,7 +2631,7 @@ through `kblam put` themselves. As a **writer** (M7, deferred) it is also the on
 `findings/`: other agents read `findings/` directly and send it observations to record, and it turns
 them into findings through `kblam`. Without a librarian, research agents run `kblam new`/`edit`/`put`
 themselves via Bash, and the coordinator owns what the librarian would otherwise own: running
-`kblam validate` at the end of each work package and clearing suspect dependencies (K3) and Jev
+`kblam validate` at the end of each work package and clearing suspect dependencies (K3) and decider
 review items. The role is kblam's. kblam's repository carries a general definition of the adjudicating
 librarian, `agents/librarian.md` (user, 2026-09-26), for a deployment to copy into its
 `.claude/agents/` and adapt; its model, and any research workers it spawns, are the deployment's
@@ -2645,7 +2649,7 @@ librarian's agent type is listed there.
 - **It owns review items, rejected items and suspect dependencies.** An author whose put raised a
   review item, was refused with a rejected item (§6.4), or made dependents suspect sends the
   librarian the item or finding IDs and carries on working. A rejected item is closed only when
-  Jev misread it, or when the author withdrew the finding instead (it was never installed and its
+  the decider misread it, or when the author withdrew the finding instead (it was never installed and its
   staged copy is gone): the librarian then closes the item with
   `kblam resolve <item> --withdrawn "<reason>"`, adding `--merged-into F-NNNN` when another finding
   now states what it stated. Otherwise the author edits as the reject says.
@@ -2662,7 +2666,7 @@ librarian's agent type is listed there.
     (with the written reason the refusal gives), run the merge, and file each retired record's
     question again against the existing finding (§7).
   - **Close.** It runs `kblam resolve --distinct` (or `--reaffirm`, for a pair resolved before
-    whose earlier reason still holds) only when Jev misread the item: a pair of distinct facts, or
+    whose earlier reason still holds) only when the decider misread the item: a pair of distinct facts, or
     a direct statement read as a correction. With `--distinct` it writes the reason for a later
     reader. For a rejected item whose finding was never installed and whose staged copy is gone, it
     runs `kblam resolve --withdrawn` instead, with the reason the finding was withdrawn and
@@ -2682,11 +2686,11 @@ librarian's agent type is listed there.
   `revision`) goes to the coordinator.
 - Its tools and any research workers it uses are the deployment's (Appendix C). Its boundary is kept
   by instruction and by the §8 hooks, not by construction; the adjudicator gate (§8 item 2) makes
-  `resolve` and `rm` its own. K1–K12 and Jev gate its writes as they gate anyone's.
+  `resolve` and `rm` its own. K1–K12 and the decider gate its writes as they gate anyone's.
 
 What no gate can supply without a librarian is an owner for the old finding: an agent
 mid-experiment whose put is rejected as a duplicate must rewrite the existing finding, and may
-instead reword to slip past K9; the Jev check (§6) is the defence there, and `kblam items --reworded`
+instead reword to slip past K9; the decider check (§6) is the defence there, and `kblam items --reworded`
 (§7) shows the adjudicator where it happened.
 
 #### Writing librarian (M7, deferred)
@@ -2704,7 +2708,7 @@ What it adds over research agents writing findings themselves:
   the finding once.
 - **A hard tool boundary.** The writing librarian is given kblam as an MCP server (`put`, `check`,
   `validate`, `resolve`, `ack`, `search`) and **no Bash, Write or Edit**. It cannot write
-  `findings/` except through kblam, so the validator and Jev gate every librarian write by
+  `findings/` except through kblam, so the validator and the decider gate every librarian write by
   construction. Other agents' direct writes to `findings/` are denied by the §8 hooks.
 - **Cheap replacement.** Its knowledge is the KB itself, so a compacted or replaced librarian loses
   nothing that matters.
@@ -2722,7 +2726,7 @@ Risks and their mitigations (both roles):
   follows the rules better: every agent involved ran on the same model, so the two "reported
   compliance, file shows otherwise" cases say nothing about models, only that self-reports are
   not evidence.
-- **It is still an LLM.** Enforcement never relies on its discipline; K1–K12 and Jev check its
+- **It is still an LLM.** Enforcement never relies on its discipline; K1–K12 and the decider check its
   writes like anyone else's.
 
 **Identifying the caller.** A hook can tell a subagent's call from the main thread's. Hook input
@@ -2776,12 +2780,12 @@ a skill would miss the moments it is for; writing guidance loaded into every rea
   - The flow: `kblam new` or `kblam edit`, edit the staged file, `kblam put`, whose refusal comes
     from errors the finding causes, not from errors already in the tree (§7). Never write under
     `findings/` directly (it is denied).
-  - Each refusal in author terms: what triggered it and what to do. K rules by code (exit 1); Jev
+  - Each refusal in author terms: what triggered it and what to do. K rules by code (exit 1); the decider
     and quantity rejects (exit 4); lock timeout (exit 3, retry).
   - **A verdict that names an existing finding means: edit that finding.** The rejects `same_fact`
     and `cannot_both_be_true` (and `quantity_conflict` and K9), and the review verdict
     `restates_and_extends`, name an existing finding: `kblam edit` that one so it states the current
-    fact, rather than rewording the new one until it passes. Rewording to get past K9 or Jev is the
+    fact, rather than rewording the new one until it passes. Rewording to get past K9 or the decider is the
     failure this tool exists to stop (§8.1), and the skill says so and why. A `revision` reject
     means the same: rewrite the original finding instead of writing a correction. Its message names
     what tends to trigger it, a negation opener ("X does not carry Y") or "the KB states the
@@ -2808,7 +2812,7 @@ a skill would miss the moments it is for; writing guidance loaded into every rea
       to the adjudicator, the author sends the IDs it names to the coordinator or librarian and
       carries on, and the adjudicator retires, runs the command and re-files (§7); where it says to
       tell the user, the author stops and tells them;
-    - `resolve --distinct` is only for an item Jev misread: two findings that state distinct facts,
+    - `resolve --distinct` is only for an item the decider misread: two findings that state distinct facts,
       or, for `revision`, a direct statement read as a correction. The reason names what differs,
       for a later reader. A `quantity_conflict` is never resolved; a rejected item whose finding was
       withdrawn, was never installed and is no longer staged closes with `resolve --withdrawn`
@@ -2818,7 +2822,7 @@ a skill would miss the moments it is for; writing guidance loaded into every rea
       items, and its empty line and a put's refusal point to `kblam items`;
     - that `resolve` and `rm` are the adjudicator's, and the adjudicator gate denies them to other
       agent types when `[kb] adjudicators` is set (§8 item 2).
-  - Unchecked items: `kblam check --pending` once Jev is reachable.
+  - Unchecked items: `kblam check --pending` once the decider is reachable.
   - `check:` commands (§7, `kblam recheck`): how to write one (a program and its arguments, no
     shell, run from the repository root, exit 0 when the number reproduces); that a new or changed
     one is printed as a block the agent approves through `kblam recheck F-NNNN --approve <digest>`,
@@ -2879,11 +2883,11 @@ terminal (§8 item 4). Each protected asset has a stated adversary:
   agents approve again and their earlier approvals count again; `approve-config` guards only commits
   made on this machine.
 
-**What leaves the machine.** With any verdict enabled in `[jev.thresholds]`, as in the template,
+**What leaves the machine.** With any verdict enabled in `[decider.thresholds]`, as in the template,
 kblam sends each checked finding's claim paragraph and scope to Liquid AI through OpenRouter
-(`[jev] endpoint`), with the API key; no other part of a finding is sent. The user approved Liquid AI
+(`[decider] endpoint`), with the API key; no other part of a finding is sent. The user approved Liquid AI
 as a recipient on 2026-11-25, and earlier releases sent the same text to TypeSafe under the earlier
-approval (Appendix C). A project that must keep its text local removes `[jev.thresholds]`, and kblam
+approval (Appendix C). A project that must keep its text local removes `[decider.thresholds]`, and kblam
 then sends nothing to the model (§6.4). Titles and claims also go to ollama, which `kblam.toml` may
 place only on the local machine (§9). The logs hold IDs, fingerprints and verdicts, never finding
 text or the key.
@@ -2991,12 +2995,12 @@ root = "research-review"          # fixed once kblam records it (§5.2.6)
 provenance = ["observed", "decoded", "computed", "inferred", "unknown"]   # basis and decision-evidence provenance, not [kb] labels
 primary_provenance = ["observed", "decoded", "computed"]   # what may count as primary support for a closing decision
 
-[jev]
+[decider]
 endpoint = "https://openrouter.ai/api/v1/systemone"
 # key_env = "OPENROUTER_API_KEY"   # kblam.toml may hold only these two defaults (below)
 # key_file = "~/kblam/jev!.txt"
-model = "liquid/d1.2-ultra"
-expected_served_model = "liquid/d1.2-ultra-20261116"   # §6.5: the snapshot whose answers are cached
+model = "liquid/d1.3-ultra"
+expected_served_model = "liquid/d1.3-ultra-20261130"   # §6.5: the snapshot whose answers are cached
 max_candidates = 30
 topic_bonus = 0.2              # §6.1: same-topic similarity bonus, as a fraction of the top score (BM25 only)
 link_bonus = 0.15              # §6.1: shared anchor or evidence bonus, as a fraction of the top score
@@ -3007,29 +3011,29 @@ embedding_document_prefix = "title: none | text: {text}"
 quantity_rel_tolerance = 0.0   # §6.3
 workers = 6                    # parallel pair requests
 
-[jev.thresholds]      # calibrated on the default prompt (§10.8); no entry = verdict disabled
-served_model = "liquid/d1.2-ultra-20261116"   # §6.4: the snapshot the thresholds were measured on
+[decider.thresholds]      # calibrated on the default prompt (§10.9); no entry = verdict disabled
+served_model = "liquid/d1.3-ultra-20261130"   # §6.4: the snapshot the thresholds were measured on
 relation_prompt_id = "6d79e4e0e409"   # §6.2: the shipped default's ids (the criteria below are abbreviated)
 revision_prompt_id = "d9a34c823fe3"
-same_fact            = { p = 0.56, confidence = 0.45, mode = "reject" }
-cannot_both_be_true  = { p = 0.46, confidence = 0.33, mode = "reject" }
-restates_and_extends = { p = 0.50, confidence = 0.37, mode = "review" }
-revision             = { noul = 0.92, mode = "reject" }
+same_fact            = { p = 0.73, confidence = 0.66, mode = "reject" }
+cannot_both_be_true  = { p = 0.47, confidence = 0.34, mode = "reject" }
+restates_and_extends = { p = 0.31, confidence = 0.14, mode = "review" }
+revision             = { noul = 0.85, mode = "reject" }
 low_confidence_review = 0.3    # §6.4; absent = off
 
-# The Jev questions, sent as written (§6.2). The option keys, the question types and the state shapes
+# The decider questions, sent as written (§6.2). The option keys, the question types and the state shapes
 # are code's, and the criteria keys must be exactly theirs; everything else here is text.
-[jev.prompt.relation]
+[decider.prompt.relation]
 instructions = "`existing` and `new` each hold one finding: a `claim` and the `scope` (products, versions or components) the claim applies to. Which option describes the claim in `new` relative to the claim in `existing`?"
-  [jev.prompt.relation.criteria.same_fact]
+  [decider.prompt.relation.criteria.same_fact]
   what = "Everything the claim in `new` states is already stated by the claim in `existing`: ..."
   not_for = "A claim in `new` that adds, changes or conflicts with a detail ..."
   examples = ["'The document feeder holds up to 50 sheets' and 'Up to 50 sheets fit in the document feeder'"]
   # ... one such subtable per relation option, in this order: same_fact, restates_and_extends,
   # cannot_both_be_true, compatible_same_subject, unrelated ...
-[jev.prompt.revision]
+[decider.prompt.revision]
 instructions = "Does the `claim` in `new` describe a correction or revision of an earlier claim, rather than stating a fact directly?"
-  [jev.prompt.revision.criteria]
+  [decider.prompt.revision.criteria]
   true = "The claim says that an earlier claim was wrong, changed or replaced, and gives the corrected version."
   false = "The claim states a fact directly, without referring to an earlier claim."
 ```
@@ -3037,7 +3041,7 @@ instructions = "Does the `claim` in `new` describe a correction or revision of a
 The block above is an example configuration for a hypothetical project. The prompt's criteria are
 abbreviated: `src/kblam/assets/kblam.toml` holds the full text of the default, and `6d79e4e0e409`
 and `d9a34c823fe3` are the ids of its two questions. `kblam.toml` is committed, so it holds nothing machine-specific. kblam
-rejects a key it does not know, in `[kb]` as in `[jev.thresholds]`.
+rejects a key it does not know, in `[kb]` as in `[decider.thresholds]`.
 
 **`[kb] root`** is a relative path inside the repository made of `/`-separated segments of ASCII
 letters, digits, `.`, `_` and `-` (a trailing `/` or a leading `./` is normalised away); anything
@@ -3059,11 +3063,13 @@ not refuse it). Only while neither root holds a record and the registry is empty
 `validate --record` or `init --update` record a new one (§5.2.6). Moving the root is deferred
 (§13).
 
-**Why the check's settings sit in `[jev]`.** `[jev]` configures the whole §6 check, not only the
-calls to Jev: candidate selection (`max_candidates`, the bonuses and the embedding settings, §6.1)
-and the quantity comparison (`quantity_rel_tolerance`, §6.3) are code, and they run even when
-`[jev.thresholds]` enables no verdict. Those keys stay in `[jev]` so that every existing
-`kblam.toml` keeps working (Appendix A).
+**Why the check's settings sit in `[decider]`.** `[decider]` configures the whole §6 check, not
+only the calls to the decider: candidate selection (`max_candidates`, the bonuses and the embedding
+settings, §6.1) and the quantity comparison (`quantity_rel_tolerance`, §6.3) are code, and they run
+even when `[decider.thresholds]` enables no verdict. The table is the check's, not the client's, so
+those keys stay together. The rename has no alias: a `kblam.toml` written before it names the table
+by the old name and has no `[decider.prompt]`, so it is a config error until its tables are renamed
+`[decider*]` (Appendix A).
 
 **API key.** The key is read from the environment variable named by `key_env` if it is set,
 otherwise from `key_file`, a path relative to the user's home directory when it starts with `~`
@@ -3079,15 +3085,15 @@ a shell. The default stays as it is, since machines already keep their keys ther
 **Per-machine settings (user, 2026-09-25).** `kblam.toml` is committed, so anyone who can change the
 repository, and any agent working in it, could otherwise choose which secret kblam sends as the API
 key and where it and the findings' text go; the Stop hook would send them with nobody running a
-command. So four `[jev]` keys are limited in `kblam.toml`: `key_env` and `key_file` may only hold
+command. So four `[decider]` keys are limited in `kblam.toml`: `key_env` and `key_file` may only hold
 their defaults, `endpoint` must be an `https://openrouter.ai/` URL, and `ollama_url` must name this
 machine (`127.0.0.1`, `localhost` or `[::1]`). Anything else there is a config error naming the key
 and where to set it instead: `~/kblam/config.toml`, an optional per-machine file holding only a
-`[jev]` table with any of those four keys as strings. Its values override `kblam.toml`'s and have
+`[decider]` table with any of those four keys as strings. Its values override `kblam.toml`'s and have
 none of those limits, since only the machine's user writes it. §8.3 says what these limits do and do
 not protect.
 
-`kblam init` writes `kblam.toml` with the `[jev]` section, the default prompt and thresholds as shown
+`kblam init` writes `kblam.toml` with the `[decider]` section, the default prompt and thresholds as shown
 (they belong to the model and the wording, not the project; §10 says what that assumes) and generic
 `[kb]` vocabularies (`evidence_roots = ["evidence"]`, `scopes = ["any"]`) for the project to edit. A
 project may edit the prompt text — `kblam prompt-id` then prints a new id, the thresholds no longer
@@ -3096,7 +3102,7 @@ differing from the installed one without touching it.
 
 **Keys M6.10 added.** `topics`, `adjudicators`, `history_id_terms`, `verbatim_blockquotes`,
 `scope_separator` and `scope_wildcard` in `[kb]`, and `relation_prompt_id` and `revision_prompt_id`
-in `[jev.thresholds]`, came with M6.10, and `recheck_timeout_seconds` with `kblam recheck`;
+in `[decider.thresholds]`, came with M6.10, and `recheck_timeout_seconds` with `kblam recheck`;
 `recheck_person_approval` came with agent approval for `kblam recheck` (Appendix A, 2026-10-06).
 `kblam init` writes them all for a new project. A `kblam.toml` written before them keeps its
 behaviour: while a key is absent, any topic is allowed, there is no adjudicator gate, K5 uses
@@ -3106,23 +3112,24 @@ seconds, an agent may approve a check: command, and a combined `prompt_id` is ac
 The K5 list above has not been tested on any corpus. Like the K4 list, it should be checked for
 legitimate uses on a real one before a project turns it on (§13).
 
-**Upgrading.** `prompt_version` (an integer, in `[jev]` and in `[jev.thresholds]`) is gone: a config
-that still carries it, or lacks `[jev.prompt]`, is an error naming the move, never a fallback. A
-`.kblam/pairs.sqlite` from before the move is the same kind of error: kblam names the file and asks
-the user to delete or migrate it, because the answers in it are keyed by the old integer. Deleting it
+**Upgrading.** `prompt_version` (an integer, in `[decider]` and in `[decider.thresholds]`) is gone: a
+config that still carries it, or lacks `[decider.prompt]`, is an error naming the move, never a
+fallback. A `.kblam/pairs.sqlite` from before the move is the same kind of error: kblam names the
+file and asks the user to delete or migrate it, because the answers in it are keyed by the old
+integer. Deleting it
 means the missing pairs are asked again, and loses the resolutions and checked marks it holds, and
 `kblam upgrade` refuses such a file the same way before it writes anything. The formats M6.10
 introduces (fingerprint v2, committed resolutions, state-hash cache keys) are adopted with
 `kblam upgrade`, once per KB, whose re-stamped findings are committed, and once on each machine
 (§7). Until a machine has run it, the commands that would read its older state as changes refuse,
-naming it. A `[jev.thresholds]` that still records `prompt_id` is accepted while it equals the
+naming it. A `[decider.thresholds]` that still records `prompt_id` is accepted while it equals the
 current combined id (§6.2), and while it does, `upgrade` prints the per-question ids for a person to
 record in its place.
 
 ## 10. Calibration experiment (must run before reject mode is enabled for a model and wording)
 
 Thresholds hold for the served model and the question wording they were measured on (§6.4). A
-project that keeps the default wording and model uses the shipped calibration (§10.8), which the
+project that keeps the default wording and model uses the shipped calibration (§10.9), which the
 `kblam.toml` template records; a project that changes either recalibrates before anything is
 rejected again. That the pilot's thresholds suit another project's corpus is an assumption, not a
 measurement: §10.7 watches for it failing, and §13 lists it as a risk.
@@ -3133,8 +3140,8 @@ condition), `raw/` (the labelled pairs and the raw API responses) and `derived/`
 
 ### 10.1 Decision it changes
 
-For each verdict (contradiction, duplicate, restate-and-extend, revision): whether Jev rejects
-writes, only raises review items, or is not used.
+For each verdict (contradiction, duplicate, restate-and-extend, revision): whether the decider
+rejects writes, only raises review items, or is not used.
 
 ### 10.2 Labelled set, built from the pilot corpus (~150–250 pairs)
 
@@ -3148,10 +3155,10 @@ writes, only raises review items, or is not used.
 - *Unrelated*: random pairs across topics.
 - *Revision language*: correction paragraphs (positives) vs direct statements (negatives).
 - Each claim is rewritten into the §4 claim-paragraph form **before** labelling, and the correction
-  wording is stripped from the correcting claim (otherwise Jev detects the word "FALSIFIED", not the
-  conflict). Every rewritten claim keeps its verbatim source excerpt(s) with file:line, checked
-  mechanically (as K10), and a term scan confirms no correction wording survives in any claim Jev
-  sees.
+  wording is stripped from the correcting claim (otherwise the decider detects the word "FALSIFIED",
+  not the conflict). Every rewritten claim keeps its verbatim source excerpt(s) with file:line,
+  checked mechanically (as K10), and a term scan confirms no correction wording survives in any claim
+  the decider sees.
 - **Labelling (user, 2026-09-22):** a builder agent extracts and rewrites the pairs and records the
   corpus's own signal (e.g. "B corrects A") separately. Two labellers on different models (one
   candidate model was refused by the provider) then label every pair independently and blind to
@@ -3217,7 +3224,7 @@ replaced them. The selection rule pins each cut
 on the weakest calibration positive, so a re-run moves cuts by about ±0.02; the held-out
 precision / recall is the stable result. Thresholds and wording move together, since the prompt
 ids (§6.2) are the ids of the text they were measured on: a project that edits a question in
-`[jev.prompt]` gets a new id for it, and that question's thresholds, recorded against another,
+`[decider.prompt]` gets a new id for it, and that question's thresholds, recorded against another,
 reject nothing (§6.4) until they are recalibrated.
 
 ### 10.7 Field monitoring
@@ -3261,7 +3268,20 @@ two-decimal floors, and the held-out counts were recomputed at those floors with
 and recall. The contradiction thresholds chosen above raised no false positives on the top-up pairs
 in either run. `low_confidence_review` stays 0.3 (§6.4). Limits: small samples, as in §10.6;
 `same_fact` held-out positives are mostly constructed, and its one held-out corpus positive was
-missed.
+missed. This result is the previous calibration; §10.9, on `liquid/d1.3-ultra-20261130`, is the
+current one.
+
+### 10.9 Result (2026-12-02, liquid/d1.3-ultra-20261130, the default wording)
+
+The same 220-item labelled set (136 corpus items and 84 constructed top-up pairs) and
+threshold-selection rule as §10.6 and §10.8, two fresh passes through the default questions: 440
+requests, 242,656 input tokens, $0.010192. Held-out precision / recall at the config thresholds:
+`cannot_both_be_true` 1.00 / 0.739 (T 0.47, C 0.34), `revision` 1.00 / 1.00 (noul 0.85), `same_fact`
+1.00 / 0.786 (T 0.73, C 0.66), all reject; `restates_and_extends` 0.792 / 0.864 (T 0.31, C 0.14),
+review. One contradiction verdict flipped between the two passes (PAIR-109). The low-confidence
+re-measurement: 29 of the 179 relation pairs fell below 0.49, 9 of them positives, and 3 below 0.3,
+2 of them positives, so `low_confidence_review` stays 0.3 (§6.4). Limits: the same small-sample
+limits as §10.6. The 2026-11-24 result on `liquid/d1.2-ultra-20261116` remains in §10.8 as history.
 
 ## 11. Migration of an existing corpus
 
@@ -3277,7 +3297,7 @@ missed.
    keeps it; one that a reported finding quotes may not.
 3. An agent extracts candidate claims from those documents into staged findings. For each
    falsified-and-corrected pair it writes only the current fact (P1/P2). Every staged finding goes
-   in through `kblam put`, so the validator and Jev check the migration itself. A claim the source
+   in through `kblam put`, so the validator and the decider check the migration itself. A claim the source
    states that nothing in the tree reproduces, and that no later document or finding contradicts,
    goes in as `reported` (§4, K11), quoting the source at its `history/` path, so it is not lost
    with the source.
@@ -3297,7 +3317,7 @@ missed.
    when the findings tree still matches the recorded format-1 digest and validation is clean, or
    bootstraps a missing one from a tree the full deterministic validation passes (§5.2.6);
    otherwise it reports `kept`, and `kblam validate --record` does it later. Running it
-   again changes nothing. Existing finding text, K10 citations, `R-`/`U-` items and the Jev caches
+   again changes nothing. Existing finding text, K10 citations, `R-`/`U-` items and the decider caches
    are untouched; nothing is recategorised.
    Then:
    - Proposed challenges and tasks from a working document are imported as `open` records through
@@ -3322,14 +3342,14 @@ sections above, it points there.
 - **M2.** Fingerprints, `ack`, `deps`, K3, and `put`'s semantics: stamping null fingerprints, K3 on
   other findings not blocking, the edit-base guard, and the lock (§5.1, §7). *Status: built; M6.10
   added the lock's heartbeat and fingerprint v2.*
-- **M3.** Jev client (endpoint, key loading, retries, cost log, cache) plus a smoke test on one
-  synthetic pair (`kblam jev-smoke`). *Status: built.*
+- **M3.** Jev client (endpoint, key loading, retries, cost log, cache; now the decider client) plus
+  a smoke test on one synthetic pair (`kblam decider-smoke`). *Status: built.*
 - **M4.** Calibration experiment (§10); thresholds written into config, with the `prompt_id` of the
   wording they were measured on (§6.2). *Status: done (§10.6).*
 - **M5.** `check`, `audit`, review workflow, and the §6.4 decision policy. *Status: built.*
   - Candidate selection (§6.1) and quantity comparison (§6.3) are code, logged per check.
   - **Jev in `put`**: asked before the lock, decided under it (§7).
-  - A pair or revision question that could not be asked (JevUnavailable) makes the write
+  - A pair or revision question that could not be asked (DeciderUnavailable) makes the write
     unchecked (§6.5), never accepted as passed.
   - `kblam check [F-…]` runs the same decision for existing findings without writing; reject
     verdicts found there become review items (the finding is already in the tree). `check
@@ -3402,7 +3422,7 @@ sections above, it points there.
   - *State across clones:* resolutions in the committed `kblam.resolutions.jsonl`, keyed by state
     hashes (§6.4), with `init`'s `merge=union` line (§7.1) and the hooks' protection (§8); `new`
     allocating above every ID in git history, and `renumber` for a collision (§7); a new clone
-    validated without Jev, with `validate --record` and the tree.hash rule's bootstrap recording a
+    validated without the decider, with `validate --record` and the tree.hash rule's bootstrap recording a
     baseline (§8 item 3, §8).
   - *The pre-commit check* (§8 item 4): the committed tree, open items only for commits to the KB,
     immutable evidence, a warning for untracked evidence, a parseable resolution log.
@@ -3511,9 +3531,9 @@ sections above, it points there.
        indexes); `init --update` repeated (idempotent; a populated review index never replaced);
        the format-1 migration only when the findings tree matches and validation is clean (else
        `kept`, exit status unchanged); a missing `tree.hash` with records present (full
-       deterministic validation clean: bootstrapped, registry created, no Jev; dirty: not
+       deterministic validation clean: bootstrapped, registry created, no decider; dirty: not
        bootstrapped, but the registry still created; `rm`, `renumber` and `upgrade` never
-       bootstrap while records are present); `R-`/`U-` items, Jev caches and finding text unchanged
+       bootstrap while records are present); `R-`/`U-` items, decider caches and finding text unchanged
        by the upgrade.
     10. *Concurrency and recovery* (A6): two processes putting records at once (lock and edit
         base); a record changed between `show` and `decide`, `rebind` or `pin` (refused by
@@ -3522,7 +3542,7 @@ sections above, it points there.
         `tree.hash` and reports the partial operation, and a failing recovery keeps the journal;
         a tree already changed out of band before a write (`tree.hash` not advanced).
     11. *Exit status and Stop* (A4, A6): warnings-only and pending-only runs exit 0 from
-        `validate`, `put` and Stop; a finding's Jev rejection still exits 4; Stop with a matching
+        `validate`, `put` and Stop; a finding's decider rejection still exits 4; Stop with a matching
         `tree.hash` after a confirmation is silent while `validate` fails (by design, §5.2.4); a
         source changed outside both roots (`validate` and pre-commit fail, Stop silent); the
         review index and `validate` output byte-identical across runs; the hooks deny writes and
@@ -3549,7 +3569,7 @@ sections above, it points there.
        Evidence that the finding cites but no decision hashed is outside this guarantee.
     6. Every write is under the lock, the receipts, `--expect` and the integrity checks, and a
        deleted or renamed record is reported.
-    7. Existing KBs upgrade with no silent recategorisation, no loss of Jev state and no
+    7. Existing KBs upgrade with no silent recategorisation, no loss of decider state and no
        `tree.hash` advanced over an unvalidated change.
 - **M6.12.** Field-friction fixes from the pilot's evaluation after M6.11 (user, 2026-10-27).
   *Status: Release 1 built (2026-11-25); Release 2 (Wave 2) built (2026-11-26).* Each built change
@@ -3579,8 +3599,8 @@ sections above, it points there.
     non-empty `inputs` (`{path, sha256}` each) that produced the cited output. It is primary
     support by default and is never decision evidence; `put` fills or verifies the nested hashes
     and `challenge show` prints each with its state (§5.2.2–§5.2.5, §9).
-  - *Decision model:* the default is `liquid/d1.2-ultra` (`liquid/d1.2-ultra-20261116`), with the
-    thresholds re-fit on the calibration set (§10.8).
+  - *Decision model:* the default is `liquid/d1.3-ultra` (`liquid/d1.3-ultra-20261130`), with the
+    thresholds re-fit on the calibration set (§10.9).
   - *Earlier-distinct rejects* (F5, F7, F17, F21): a `same_fact` or `cannot_both_be_true` reject on a
     pair with an earlier `distinct` resolution at any state hash installs the finding and opens a
     review item settled by `--distinct` or `--reaffirm`; a pair never resolved distinct still refuses.
@@ -3606,7 +3626,7 @@ sections above, it points there.
     `kblam.resolutions.jsonl`, and `kblam items` names the step when it can close the item (§6.4, §7).
   - *Quiet warnings and fallback checks* (F9): a standing K14 warning on a finding not staged, changed
     or new is one count line, and `kblam validate --all-warnings` lists it; a current approved checked
-    use settles its finding/challenge pair. `kblam validate --commit` names in one line the Jev checks
+    use settles its finding/challenge pair. `kblam validate --commit` names in one line the decider checks
     since the last commit that ran on the BM25 fallback (§5.2.4, §6.1, §7).
 - **M7. Deferred (user, 2026-09-24).** kblam MCP server and a writing librarian with no
   Bash/Write/Edit tools (§8.1). The MCP `put` goes through the same edit-base guard and lock as the
@@ -3766,8 +3786,9 @@ every finding; M6.10 lists what they change in the code).
   because CONTRIBUTING.md keeps "only `validate --record` accepts an out-of-band change" as an
   invariant, and the stale state keeps the change visible (§8 item 3). The default key file name
   stays, because renaming it would break every machine that keeps its key there (§9). The check's
-  keys stay in `[jev]`, because moving them would break every existing `kblam.toml`; §9 now says why
-  they are there. New strictness that could fail an existing KB (K5's own terms, K12, topics, the
+  keys stayed in `[jev]` at the time, because moving them would have broken every existing
+  `kblam.toml`; the 2026-12-02 rename moved them to `[decider]`, and §9 describes the current names.
+  New strictness that could fail an existing KB (K5's own terms, K12, topics, the
   adjudicator gate) is off until a project's `kblam.toml` turns it on; `evidence_roots`, which
   README.md announced, and fingerprint v2, which `kblam upgrade` adopts, are the exceptions.
 - *Presentation.* The status line, sources, glossary and failure-mode table were added; §2, §8 and
@@ -3903,6 +3924,19 @@ exemption included)
   decision evidence, that points there is unavailable, and the line names only the step that can
   work in that clone: K13's retire and file a new one, or K15's rebind with fresh evidence (§5.2.6,
   §8 item 3).
+
+**2026-12-02**
+- **The check's name is the decider, and the default model is Liquid d1.3-ultra (user).** The
+  internal name "Jev" became "decider" throughout: `[jev]`, `[jev.thresholds]` and `[jev.prompt*]`
+  became `[decider]`, `[decider.thresholds]` and `[decider.prompt*]`; the modules and symbols became
+  `decider.py`, `decider_prompts.py`, `DeciderClient`, `DeciderSettings`, `DeciderUnavailable`,
+  `decider_settings`, `machine_decider`, `ScriptedDecider` and `KBLAM_LIVE_DECIDER`; and the smoke
+  command became `kblam decider-smoke`. Names that belong to TypeSafe, its documentation or the
+  pilot's records stay as they are: desk-jevdocs, desk-jev-wording, jev-dsl, typesafe/jev-1.13,
+  `typesafe/model-jaggedness_jev-1.13.md` and `jev!.txt`. The default model moved from
+  `liquid/d1.2-ultra` (`liquid/d1.2-ultra-20261116`) to `liquid/d1.3-ultra`
+  (`liquid/d1.3-ultra-20261130`), recalibrated on the same labelled set in §10.9; the 2026-11-24
+  result remains in §10.8 as history.
 
 ## Appendix B. Evidence and measurements
 

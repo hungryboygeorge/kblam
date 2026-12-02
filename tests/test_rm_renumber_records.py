@@ -23,7 +23,7 @@ from kblam import resolutions, review_stage
 from kblam.finding import fingerprint, parse_finding
 from kblam.records import KINDS
 
-from test_bootstrap_records import (QUESTION, bootstraps_as_named, no_jev_check,  # noqa: F401 (a fixture)
+from test_bootstrap_records import (QUESTION, bootstraps_as_named, no_decider_check,  # noqa: F401 (a fixture)
                                     unbootstrapped, unrecorded)
 from test_rm_renumber import commit_all, git, needs_git, no_outer_git  # noqa: F401 (no_outer_git: fixture)
 
@@ -755,12 +755,12 @@ def test_the_selected_files_id_line_refusals_offer_the_other_file_only_when_it_c
 # --- a clone: rm and renumber record no tree.hash while records are present -----------------------
 
 
-def test_rm_on_a_clone_with_records_records_nothing_and_says_what_to_do(kb, no_jev_check):
+def test_rm_on_a_clone_with_records_records_nothing_and_says_what_to_do(kb, no_decider_check):
     """rm writes no registry, so with records present it does not bootstrap; the removal goes in. D49:
     kblam validate passes, and kblam validate --record bootstraps."""
     merge_pair(kb)
     task = m.task(kb, "F-0020", by="reviewer-a", proponent="researcher-a")
-    shutil.rmtree(kb.root / ".kblam")                       # a clone: no tree.hash, registry or Jev state
+    shutil.rmtree(kb.root / ".kblam")                       # a clone: no tree.hash, registry or decider state
 
     run = m.kblam(kb, "rm", "F-0012", "--merged-into", "F-0020")
 
@@ -772,7 +772,7 @@ def test_rm_on_a_clone_with_records_records_nothing_and_says_what_to_do(kb, no_j
     assert m.registry(kb) == [task]
 
 
-def test_renumber_on_a_clone_with_records_records_nothing_and_says_what_to_do(kb, at_root, no_jev_check):
+def test_renumber_on_a_clone_with_records_records_nothing_and_says_what_to_do(kb, at_root, no_decider_check):
     """renumber writes no registry either. D49 as for rm."""
     same_id(kb)
     ct(kb, "claim-task-0003", MINE)
